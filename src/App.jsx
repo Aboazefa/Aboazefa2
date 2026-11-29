@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { HashRouter, Routes, Route, NavLink, useLocation } from 'react-router-dom'
 import {
-  Boxes, ArrowLeftRight, FileBarChart, LogIn, UserRound, ArrowDownLeft,
-  ClipboardCheck, Wrench, Sparkles,
+  Boxes, ArrowLeftRight, FileBarChart, UserRound, Wrench,
 } from 'lucide-react'
-import { auth } from './lib/auth'
 import Products from './pages/Products'
 import Movements from './pages/Movements'
 import Maintenance from './pages/Maintenance'
@@ -18,65 +16,23 @@ const NAV = [
   { to: '/reports', label: 'التقارير', icon: FileBarChart, hint: 'جرد يومي وملفات' },
 ]
 
-function Welcome() {
-  const [busy, setBusy] = useState(false)
-  async function enter() {
-    setBusy(true)
-    try { await auth.signIn() } finally { setBusy(false) }
+const LOCAL_USER_KEY = 'raf_local_user_v1'
+const DEFAULT_LOCAL_USER = {
+  id: 'local-admin',
+  displayName: 'أبو حذيفة',
+  email: 'local@device.app',
+  mode: 'offline-local',
+}
+
+function getOrCreateLocalUser() {
+  try {
+    const raw = localStorage.getItem(LOCAL_USER_KEY)
+    if (raw) return JSON.parse(raw)
+    localStorage.setItem(LOCAL_USER_KEY, JSON.stringify(DEFAULT_LOCAL_USER))
+    return DEFAULT_LOCAL_USER
+  } catch {
+    return DEFAULT_LOCAL_USER
   }
-  return (
-    <div dir="rtl" className="h-full overflow-y-auto app-bg">
-      <div className="min-h-full flex items-center justify-center px-4 py-10 pt-[calc(env(safe-area-inset-top,0px)+2rem)]">
-        <div className="w-full max-w-md">
-          <div className="hero-panel px-5 py-6 rise">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 grid place-items-center text-white">
-                <Boxes size={24} />
-              </div>
-              <div>
-                <p className="font-display text-[19px] font-extrabold text-white leading-none">رفّ المخزون</p>
-                <p className="text-[11px] text-white/60 mt-1 flex items-center gap-1">
-                  <Sparkles size={11} className="text-[#E8C88B]" /> إدارة مستودع بهدوء ودقّة
-                </p>
-              </div>
-            </div>
-            <p className="mt-4 text-[12.5px] text-white/70 leading-relaxed">
-              كل منتج في مستودعك، كميته الحقيقية، وكل حركة سحبتها أو استلمتها — تُحدَّث الأرصدة لحظة التسجيل.
-            </p>
-          </div>
-
-          <div className="mt-3 space-y-2.5">
-            {[
-              { icon: ArrowDownLeft, title: 'وارد وصادر', body: 'تسجيل السحب أو الاستلام ينقص/يزيد الرصيد فوراً.', tone: '#1f7a5c' },
-              { icon: ClipboardCheck, title: 'جرد', body: 'اكتب الكمية الفعلية والرصيد يُضبط عليها.', tone: '#35507a' },
-              { icon: Wrench, title: 'الصيانة والمرتجع', body: 'فاتورة صرف بعدة أصناف، ثم مرتجع لما يعود من التركيب.', tone: '#6b4b8a' },
-              { icon: FileBarChart, title: 'جرد يومي', body: 'ملف PDF لكل يوم، وملخص يومي على بريدك.', tone: '#b4622a' },
-            ].map((f, i) => (
-              <div key={f.title} className={`card card-hover p-3.5 flex items-start gap-3 rise-${Math.min(4, i + 1)}`}>
-                <span
-                  className="w-9 h-9 rounded-xl grid place-items-center shrink-0"
-                  style={{ backgroundColor: `${f.tone}18`, color: f.tone }}
-                >
-                  <f.icon size={17} />
-                </span>
-                <div className="min-w-0">
-                  <p className="font-display font-bold text-[13.5px] text-primary">{f.title}</p>
-                  <p className="text-[11.5px] text-primary/55 leading-relaxed">{f.body}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <button className="btn btn-primary w-full mt-5" onClick={enter} disabled={busy}>
-            <LogIn size={16} /> {busy ? 'جارٍ الفتح…' : 'الدخول إلى حسابي'}
-          </button>
-          <p className="mt-2.5 text-center text-[11px] text-primary/40 leading-relaxed">
-            مخزونك يُحفظ في حسابك، فيظهر على هاتفك وحاسبك معاً.
-          </p>
-        </div>
-      </div>
-    </div>
-  )
 }
 
 function BrandMark({ size = 'md' }) {
@@ -116,7 +72,7 @@ function Shell({ user }) {
             </div>
             <div className="min-w-0">
               <p className="font-display font-extrabold text-white text-[13.5px] leading-none">رفّ المخزون</p>
-              <p className="text-[10px] text-white/60 mt-1">إدارة المستودع</p>
+              <p className="text-[10px] text-white/60 mt-1">إدارة المستودع — محلي</p>
             </div>
           </div>
         </div>
@@ -163,10 +119,7 @@ function Shell({ user }) {
 
         <div className="p-3">
           <div className="gold-line mb-3" />
-          <button
-            onClick={() => auth.signIn()}
-            className="w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-primary/70 hover:bg-primary/6 transition"
-          >
+          <div className="w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-primary/70">
             <span
               className="w-8 h-8 rounded-full text-white grid place-items-center text-[12px] font-bold shrink-0"
               style={{ backgroundImage: 'linear-gradient(145deg, #c98a3d 0%, #a86f26 100%)' }}
@@ -175,9 +128,9 @@ function Shell({ user }) {
             </span>
             <span className="min-w-0 text-start">
               <span className="block text-[12.5px] font-semibold truncate text-primary">{name}</span>
-              <span className="block text-[10.5px] text-primary/40">الحساب والخروج</span>
+              <span className="block text-[10.5px] text-primary/40">تخزين محلي نشط</span>
             </span>
-          </button>
+          </div>
         </div>
       </aside>
 
@@ -195,19 +148,16 @@ function Shell({ user }) {
                 <p className="text-[11px] text-primary/45 mt-1 truncate">{current.hint}</p>
               </div>
             </div>
-            <button
-              onClick={() => auth.signIn()}
-              aria-label="الحساب"
+            <div
+              aria-label="الحساب المحلي"
               className="md:hidden w-10 h-10 rounded-full grid place-items-center shrink-0 text-[12.5px] font-bold text-white"
               style={{
-                backgroundImage: user
-                  ? 'linear-gradient(145deg, #c98a3d 0%, #a86f26 100%)'
-                  : 'linear-gradient(145deg, #12795e 0%, #0a453a 100%)',
+                backgroundImage: 'linear-gradient(145deg, #c98a3d 0%, #a86f26 100%)',
                 boxShadow: '0 8px 16px -10px rgba(10,69,58,0.9)',
               }}
             >
               {user ? name.slice(0, 1).toUpperCase() : <UserRound size={17} />}
-            </button>
+            </div>
           </div>
           <div className="gold-line" />
         </header>
@@ -248,16 +198,12 @@ function Shell({ user }) {
 }
 
 export default function App() {
-  const [user, setUser] = useState(() => auth.getCurrentUser())
+  const [user] = useState(() => getOrCreateLocalUser())
 
   useEffect(() => {
     document.documentElement.lang = 'ar'
     document.documentElement.dir = 'rtl'
-    const un = auth.onAuthChange((u) => setUser(u))
-    return () => { try { if (typeof un === 'function') un() } catch (e) { /* ignore */ } }
   }, [])
-
-  if (!user) return <Welcome />
 
   return (
     <HashRouter>
