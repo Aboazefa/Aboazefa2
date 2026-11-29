@@ -16,7 +16,7 @@ jobs:
       - name: Extract project zip
         run: |
           mkdir -p workspace
-          unzip -o "whacka-export (1).zip" -d workspace
+          unzip -q -o "whacka-export (1).zip" -d workspace
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -25,12 +25,16 @@ jobs:
 
       - name: Locate project root and build web app
         run: |
-          APP_DIR=$(find workspace -maxdepth 3 -name "package.json" -not -path "*/node_modules/*" | head -n 1 | xargs dirname)
+          PKG_FILE=$(find workspace -name "package.json" -not -path "*/node_modules/*" | xargs grep -l '"vite"' | head -n 1)
+          if [ -z "$PKG_FILE" ]; then
+            PKG_FILE=$(find workspace -name "package.json" -not -path "*/node_modules/*" | head -n 1)
+          fi
+          APP_DIR=$(dirname "$PKG_FILE")
           echo "Found project at: $APP_DIR"
-          echo "APP_DIR=$APP_DIR" >> $GITHUB_ENV
           cd "$APP_DIR"
           npm ci
           npm run build
+          echo "APP_DIR=$PWD" >> "$GITHUB_ENV"
 
       - name: Setup Java & Android SDK
         uses: actions/setup-java@v4
