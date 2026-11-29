@@ -49,6 +49,18 @@ jobs:
           npx cap init "Abo Hudhaifa" "com.abohudhaifa.app" --web-dir dist || true
           npx cap add android || true
           npx cap copy android
+
+          cat << 'EOF' >> android/app/build.gradle
+
+          configurations.all {
+            resolutionStrategy {
+              force 'org.jetbrains.kotlin:kotlin-stdlib:1.8.22'
+              force 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22'
+              force 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22'
+            }
+          }
+          EOF
+
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
