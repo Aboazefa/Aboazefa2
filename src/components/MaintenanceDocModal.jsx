@@ -1,0 +1,219 @@
+import { useState } from 'react'
+import { CheckCircle2, FileText, Loader2, RotateCcw, Unlock, Wrench } from 'lucide-react'
+import Modal from './Modal'
+import CloseDocModal from './CloseDocModal'
+import { db } from '../lib/db'
+import { docs as docsLib } from '../lib/docs'
+import { download } from '../lib/download'
+import { toast } from './Toast'
+import { fmtDate, fmtNum, num } from '../utils'
+
+const STATUS = {
+  open: { label: 'قيد التركيب', color: '#6b4b8a', bg: 'rgba(107,75,138,0.12)' },
+  partial: { label: 'مرتجع جزئياً', color: '#b4622a', bg: 'rgba(180,98,42,0.13)' },
+  closed: { label: 'مكتمل', color: '#1f7a5c', bg: 'rgba(31,122,92,0.12)' },
+}
+
+export default function MaintenanceDocModal({ open, onClose, doc, onReturn, onDone }) {
+  const [busy, setBusy] = useState(false)
+  const [closeOpen, setCloseOpen] = useState(false)
+  const [reopening, setReopening] = useState(false)
+
+  if (!open || !doc) return null
+  const lines = doc.lines || []
+  const totalQty = lines.reduce((a, l) => a + num(l.qty), 0)
+  const returnedQty = lines.reduce((a, l) => a + num(l.returned), 0)
+  const remaining = Math.max(0, totalQty - returnedQty)
+  const st = STATUS[doc.status] || STATUS.open
+
+  async function makePdf() {
+    setBusy(true)
+    try {
+      const file = await docsLib.pdf({
+        dir: 'rtl',
+        title: `فاتورة صرف ${doc.docNo || ''}`,
+        pages: [
+          {
+            sections: [
+              {
+                type: 'cover',
+                title: 'فاتورة صرف إلى الصيانة',
+                subtitle: `${doc.party || 'قسم الصيانة'} — ${fmtDate((doc.date || '') + 'T00:00:00')}`,
+                meta: [
+                  { label: 'رقم الفاتورة', value: String(doc.docNo || '—') },
+                  { label: 'عدد الأصناف', value: String(lines.length) },
+                  { label: 'إجمالي القطع', value: fmtNum(totalQty) },
+                ],
+              },
+              { type: 'heading', text: 'الأصناف المصروفة' },
+              {
+                type: 'table',
+                columns: [
+                  { header: 'الصنف', key: 'name' },
+                  { header: 'المصروف', key: 'qty', align: 'right' },
+                  { header: 'الوحدة', key: 'unit' },
+                  { header: 'المرتجع', key: 'ret', align: 'right' },
+                  { header: 'المتبقي', key: 'remain', align: 'right' },
+                ],
+                rows: lines.map((l) => ({
+                  name: l.productName || '',
+                  qty: num(l.qty),
+                  unit: l.unit || '',
+                  ret: num(l.returned),
+                  remain: Math.max(0, num(l.qty) - num(l.returned)),
+                })),
+              },
+              { type: 'heading', text: 'الملخص' },
+              {
+                type: 'table',
+                columns: [
+                  { header: 'البند', key: 'k' },
+                  { header: 'القيمة', key: 'v', align: 'left' },
+                ],
+                rows: [
+                  { k: 'إجمالي القطع المصروفة', v: fmtNum(totalQty) },
+                  { k: 'إجمالي المرتجع', v: fmtNum(returnedQty) },
+                  { k: 'المتبقي في التركيب', v: fmtNum(remaining) },
+                ],
+              },
+              ...(doc.note ? [{ type: 'paragraph', text: `ملاحظة: ${doc.note}` }] : []),
+            ],
+          },
+        ],
+      })
+      await download.saveFile(file, `فاتورة-صرف-${doc.docNo || 'صيانة'}.pdf`)
+      toast('ملف الفاتورة جاهز')
+    } catch (e) {
+      toast(e?.say || 'تعذّر إنشاء الملف', 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function reopen() {
+    setReopening(true)
+    try {
+      const status = returnedQty > 0 ? 'partial' : 'open'
+      await db.update('maintenance', doc.id, { status, closedAt: '', closeNote: '' })
+      toast('أعيد فتح الفاتورة')
+      onDone?.()
+    } catch (e) {
+      toast(e?.say || 'تعذر إعادة الفتح', 'error')
+    } finally {
+      setReopening(false)
+    }
+  }
+
+  return (
+    <>
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={`فاتورة ${doc.docNo || ''}`}
+      subtitle={doc.party || 'قسم الصيانة'}
+      width="lg"
+      footer={
+        <div className="space-y-2">
+          <div className="flex gap-2">
+            <button className="btn btn-ghost flex-1" onClick={makePdf} disabled={busy}>
+              {busy ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}
+              ملف PDF
+            </button>
+            {remaining > 0 ? (
+              <button
+                className="btn flex-1 text-white"
+                style={{ backgroundColor: '#6b4b8a' }}
+                onClick={() => onReturn?.(doc)}
+              >
+                <RotateCcw size={16} /> إرجاع من التركيب
+              </button>
+            ) : null}
+          </div>
+          {doc.status !== 'closed' ? (
+            <button className="btn btn-primary w-full" onClick={() => setCloseOpen(true)} disabled={busy}>
+              <CheckCircle2 size={16} /> إنهاء الفاتورة وإغلاقها
+            </button>
+          ) : (
+            <button className="btn btn-ghost w-full" onClick={reopen} disabled={reopening}>
+              {reopening ? <Loader2 size={16} className="animate-spin" /> : <Unlock size={16} />}
+              إعادة فتح الفاتورة
+            </button>
+          )}
+        </div>
+      }
+    >
+      <div className="space-y-3">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span
+            className="rounded-full px-2.5 py-1 text-[11px] font-bold"
+            style={{ color: st.color, backgroundColor: st.bg }}
+          >
+            {st.label}
+          </span>
+          <span className="text-[11.5px] text-primary/50 num">{fmtDate((doc.date || '') + 'T00:00:00')}</span>
+          <span className="text-[11.5px] text-primary/50">
+            {lines.length} صنف · {fmtNum(totalQty)} قطعة
+          </span>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          {[
+            { label: 'مصروف', value: totalQty, color: '#6b4b8a' },
+            { label: 'مرتجع', value: returnedQty, color: '#2f6f8f' },
+            { label: 'متبقٍ', value: remaining, color: remaining > 0 ? '#b4622a' : '#1f7a5c' },
+          ].map((c) => (
+            <div key={c.label} className="rounded-2xl bg-primary/[0.04] px-2 py-2 text-center">
+              <p className="text-[10.5px] text-primary/45">{c.label}</p>
+              <p className="num font-display font-extrabold text-[16px]" style={{ color: c.color }}>
+                {fmtNum(c.value)}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        <div className="space-y-1.5">
+          {lines.map((l, i) => {
+            const remain = Math.max(0, num(l.qty) - num(l.returned))
+            return (
+              <div key={`${l.productId}-${i}`} className="card p-2.5 flex items-center gap-2">
+                <Wrench size={14} className="text-primary/30 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] font-semibold text-primary truncate">{l.productName || 'منتج'}</p>
+                  <p className="text-[10.5px] text-primary/45 num">
+                    رجع {fmtNum(l.returned || 0)} من {fmtNum(l.qty)} {l.unit || ''}
+                  </p>
+                </div>
+                <span
+                  className="num text-[12.5px] font-bold shrink-0"
+                  style={{ color: remain > 0 ? '#b4622a' : '#1f7a5c' }}
+                >
+                  {fmtNum(remain)}
+                  <span className="text-[10px] font-normal text-primary/40 ms-1">متبقٍ</span>
+                </span>
+              </div>
+            )
+          })}
+        </div>
+
+        {doc.note ? (
+          <p className="rounded-xl bg-primary/[0.05] px-3 py-2 text-[12px] text-primary/60">ملاحظة: {doc.note}</p>
+        ) : null}
+
+        {doc.status === 'closed' ? (
+          <div className="rounded-xl bg-[#1f7a5c]/8 px-3 py-2 text-[12px] leading-relaxed text-[#1f7a5c]">
+            الفاتورة مكتملة — استهلك في التركيب {fmtNum(remaining)} قطعة، ورجع للمخزن {fmtNum(returnedQty)} قطعة.
+            {doc.closeNote ? ` (${doc.closeNote})` : ''}
+          </div>
+        ) : null}
+      </div>
+    </Modal>
+
+    <CloseDocModal
+      open={closeOpen}
+      doc={doc}
+      onClose={() => setCloseOpen(false)}
+      onDone={() => { setCloseOpen(false); onDone?.(); onClose?.() }}
+    />
+    </>
+  )
+}
