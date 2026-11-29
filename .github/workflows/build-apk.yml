@@ -20,9 +20,10 @@ jobs:
         run: |
           mkdir -p extracted_temp
           unzip -q -o "whacka-export (1).zip" -d extracted_temp
-          SRC_ROOT=$(find extracted_temp -name "package.json" -not -path "*/node_modules/*" | head -n 1 | xargs dirname)
-          cp -r "$SRC_ROOT"/* .
-          cp -r "$SRC_ROOT"/.[!.]* . 2>/dev/null || true
+          PKG_PATH=$(find extracted_temp -name "package.json" -not -path "*/node_modules/*" | awk 'NR==1 {print; exit}')
+          SRC_ROOT=$(dirname "$PKG_PATH" | tr -d '\r\n')
+          echo "Extracting from: $SRC_ROOT"
+          cp -r "$SRC_ROOT"/. .
           rm -rf extracted_temp "whacka-export (1).zip"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -73,4 +74,3 @@ jobs:
         with:
           name: app-debug-apk
           path: "**/app/build/outputs/apk/debug/app-debug.apk"
-          
