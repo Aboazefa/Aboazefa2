@@ -456,78 +456,7 @@ function WhackaBadge() {
     else if (!twin && /^es\b/.test(l)) twin = 'es'
   } catch { /* English */ }
 
-  return (
-    <a
-      href={`https://whacka.app/${twin}?utm_source=whacka_badge${campaign ? `&utm_campaign=${encodeURIComponent(campaign)}` : ''}`}
-      target="_blank"
-      rel="noopener noreferrer"
-      data-whacka-badge=""
-      dir={ar ? 'rtl' : 'ltr'}
-      lang={lang}
-      onClick={(e) => { e.stopPropagation() }}
-      style={{
-        // Clear the iOS home-indicator gesture area in installed standalone mode,
-        // and lift above the app's own bottom bar/FAB when one is detected.
-        // v5 pill silhouette (ran preferred it), re-inked to the Riso deep blue;
-        // print wordmark since 0817 (the script face was the badge's alone).
-        // Always the bottom-RIGHT corner, whatever the app's direction (ran
-        // 0817) — the badge is platform chrome, not part of the app's reading
-        // flow. The 0703 `insetInlineEnd` put it bottom-left on every RTL app
-        // AND mirrored the flex row into "✕ Whacka Made with"; the explicit
-        // dir above keeps the row's own order stable in both editions.
-        position: 'fixed',
-        bottom: liftPx > 0 ? liftPx : 'max(16px, env(safe-area-inset-bottom))',
-        right: 16, zIndex: 99998,
-        display: 'flex', alignItems: 'center', gap: 6,
-        padding: '6px 0', paddingInlineStart: 12, paddingInlineEnd: 14,
-        background: 'rgba(32,37,92,0.85)', backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)',
-        color: '#fff', fontSize: 12, fontFamily: 'system-ui, -apple-system, sans-serif',
-        borderRadius: 20, textDecoration: 'none',
-        boxShadow: '0 2px 12px rgba(32,37,92,0.25)',
-      }}
-    >
-      {ar ? (
-        // Arabic edition: brand-first, then the tagline. With dir="rtl" the row
-        // reads right→left: Whacka · اصنع تطبيقك ✕.
-        <>
-          <span style={_WK_WORDMARK}>Whacka</span>
-          <span aria-hidden="true" style={{ opacity: 0.45, lineHeight: 1 }}>·</span>
-          <span style={{ opacity: 0.85, fontFamily: "system-ui, -apple-system, 'Segoe UI', 'Noto Sans Arabic', 'Noto Naskh Arabic', sans-serif", fontSize: 13, lineHeight: 1.6 }}>اصنع تطبيقك</span>
-        </>
-      ) : (
-        <>
-          <span style={{ opacity: 0.7 }}>{words.madeWith}</span>
-          <span style={_WK_WORDMARK}>Whacka</span>
-        </>
-      )}
-      {/* Real button, ≥44px hit area via padding + negative margin (visual size
-          unchanged), keyboard-focusable, labeled for screen readers. */}
-      <button
-        type="button"
-        aria-label={words.dismiss}
-        onClick={(e) => {
-          e.stopPropagation(); e.preventDefault()
-          setDismissed(true)
-          try { localStorage.setItem('_whacka_badge_hidden', '1') } catch {}
-        }}
-        style={{
-          margin: -14, marginInlineStart: -12, padding: 14,
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          background: 'transparent', border: 'none', cursor: 'pointer',
-          color: 'inherit', font: 'inherit',
-        }}
-      >
-        <span
-          style={{
-            width: 16, height: 16,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            borderRadius: '50%', background: 'rgba(255,255,255,0.15)',
-            fontSize: 10, lineHeight: 1,
-          }}
-        >✕</span>
-      </button>
-    </a>
-  )
+  
 }
 
 class ErrorBoundary extends React.Component {
