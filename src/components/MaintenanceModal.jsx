@@ -116,22 +116,19 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
 
       const moveNote = [`صرف إلى ${recipient}`, `فاتورة ${docNo}`, note.trim()].filter(Boolean).join(' · ')
 
-      await db.insert(
-        'maintenance',
-        {
-          docNo,
-          party: recipient,
-          date,
-          note: note.trim(),
-          status: 'open',
-          lines: docLines,
-          totalQty,
-          totalCount: docLines.length,
-          returnedQty: 0,
-          at,
-        },
+      await db.insert('maintenance', {
         id,
-      )
+        docNo,
+        party: recipient,
+        date,
+        note: note.trim(),
+        status: 'open',
+        lines: docLines,
+        totalQty,
+        totalCount: docLines.length,
+        returnedQty: 0,
+        at,
+      })
 
       const moves = []
       for (const l of docLines) {
@@ -140,7 +137,10 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
           const fresh = await db.get('products', l.productId)
           if (fresh) before = num(fresh.qty)
         } catch (e) { /* يستخدم الرصيد المعروض */ }
-        await db.increment('products', l.productId, 'qty', -l.qty)
+
+        const after = before - l.qty
+        await db.update('products', l.productId, { qty: after })
+
         moves.push({
           productId: l.productId,
           productName: l.productName,
@@ -151,7 +151,7 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
           qty: l.qty,
           signed: -l.qty,
           before,
-          after: before - l.qty,
+          after,
           note: moveNote,
           day,
           at,
