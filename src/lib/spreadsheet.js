@@ -1,90 +1,68 @@
-/**
- * Spreadsheet helper — turn a user-uploaded .xlsx/.csv file into structured rows
- * you can write straight to the database. Use this for the IMPORT flow (a file
- * picker in your app), then write the rows with batched db.insertMany.
- *
- *   import { readSpreadsheet } from '../lib/spreadsheet'
- *   import { db } from '../lib/db'
- *
- *   // <input type="file" accept=".csv,.xlsx" onChange={e => onPick(e.target.files[0])} />
- *   async function onPick(file) {
- *     const { rows } = await readSpreadsheet(file)            // [{ Name, Email, ... }, ...]
- *     for (let i = 0; i < rows.length; i += 500)              // batch — insertMany caps at 500/call
- *       await db.insertMany('contacts', rows.slice(i, i + 500), { idField: 'Email' })
- *   }
- *
- * Handles real Excel (.xlsx binary), quoted fields with commas/newlines, the
- * Excel BOM, ';' / tab delimiters, and non-UTF-8 encodings — do NOT hand-roll
- * file.text() + split(','), and do NOT write rows one-by-one with db.insert in a
- * loop (that breaks on those edges and trips the write rate-limiter).
- *
- * (ai.run({ csvs }) is a different tool — for the AI to READ/understand CSV text,
- * not for bulk import. For data inside a PHOTO or PDF, use ai.run OCR instead.)
- *
- * Failures throw the SDK's standard Error: .message = the server's sentence
- * ("That file has no rows", "Sheet X not found" …), .status, .code (BAD_REQUEST,
- * PAYLOAD_TOO_LARGE, DAILY_LIMIT, RATE_LIMITED …); TIMEOUT / NETWORK carry no status.
- */
+import * as XLSX from 'xlsx'
 
-import { getAuthHeaders } from './_headers'
-import { sdkFetch } from './_fetch'
-import { throwFromResponse } from './_errors'
-import { absorbSessionRenewal } from './_session-expiry'
-import { fileSizeMb, tooLargeError } from './_too-large'
-
-const API_BASE = import.meta.env.VITE_API_BASE || ''
-const PROJECT_ID = import.meta.env.VITE_PROJECT_ID
-
-const MAX_FILE_SIZE = 10 * 1024 * 1024 // 10 MB — mirror the server cap
-// Upload + parse of a 10 MB workbook on a slow uplink.
-const READ_TIMEOUT_MS = 90_000
+const MAX_FILE_SIZE = 10 * 1024 * 1024 // 10 MB
 
 export const spreadsheet = { read: readSpreadsheet }
 
-/**
- * Parse an uploaded spreadsheet file into rows. Parsing runs server-side
- * (robust Excel + CSV) so nothing heavy ships in your app bundle.
- *
- * @param {File|Blob} file - the file from an <input type="file"> change event
- * @param {object} [options]
- * @param {boolean} [options.header=true] - first row is column headers; rows come
- *   back as objects keyed by header. Set false to get arrays of cell strings.
- * @param {string|number} [options.sheet] - which sheet of a multi-sheet .xlsx to
- *   read (sheet name, or 0-based index). Defaults to the first non-empty sheet.
- * @returns {Promise<{ columns: string[], rows: Array<object>|Array<string[]>, rowCount: number, sheetNames?: string[], sheet?: string }>}
- */
 export async function readSpreadsheet(file, options = {}) {
-  if (!file) throw new Error('readSpreadsheet: no file provided')
+  if (!file) throw new Error('لم يتم اختيار أي ملف.')
   if (typeof file.size === 'number' && file.size === 0) {
-    throw new Error('That file is empty.')
+    throw new Error('الملف فارغ.')
   }
   if (typeof file.size === 'number' && file.size > MAX_FILE_SIZE) {
-    // The same PAYLOAD_TOO_LARGE / 413 the server answers (_too-large.js).
-    throw tooLargeError(
-      `That file is too large (${fileSizeMb(file.size, 10)}MB, max 10MB). Split it into smaller files.`,
-      'parse-spreadsheet',
-    )
+    throw new Error('حجم الملف كبير جداً (الحد الأقصى 10 ميغابايت).')
   }
 
-  const form = new FormData()
-  form.append('file', file, file.name || 'upload')
-  if (options.header === false) form.append('header', 'false')
+  const buffer = await file.arrayBuffer()
+  const workbook = XLSX.read(buffer, { type: 'array', codepage: 65001 })
+
+  const sheetNames = workbook.SheetNames || []
+  if (!sheetNames.length) {
+    throw new Error('الملف لا يحتوي على أي أوراق عمل.')
+  }
+
+  let targetSheetName = sheetNames[0]
   if (options.sheet != null && options.sheet !== '') {
-    form.append('sheet', String(options.sheet))
+    if (typeof options.sheet === 'number') {
+      targetSheetName = sheetNames[options.sheet] || sheetNames[0]
+    } else if (sheetNames.includes(String(options.sheet))) {
+      targetSheetName = String(options.sheet)
+    }
+  } else {
+    for (const name of sheetNames) {
+      const ws = workbook.Sheets[name]
+      const check = XLSX.utils.sheet_to_json(ws, { defval: '' })
+      if (check.length > 0) {
+        targetSheetName = name
+        break
+      }
+    }
   }
 
-  const res = await sdkFetch(`${API_BASE}/api/app/${PROJECT_ID}/parse-spreadsheet`, {
-    method: 'POST',
-    headers: getAuthHeaders(),
-    body: form,
-  }, { timeoutMs: READ_TIMEOUT_MS, route: 'parse-spreadsheet' })
-  absorbSessionRenewal(res)
+  const worksheet = workbook.Sheets[targetSheetName]
+  const rawRows = XLSX.utils.sheet_to_json(worksheet, {
+    header: options.header === false ? 1 : undefined,
+    defval: '',
+    raw: false,
+  })
 
-  if (!res.ok) await throwFromResponse(res, 'Could not read the spreadsheet', 'parse-spreadsheet')
+  const rows = rawRows.filter((r) => {
+    const vals = Array.isArray(r) ? r : Object.values(r)
+    return vals.some((v) => String(v ?? '').trim() !== '')
+  })
 
-  const data = await res.json()
-  console.log(
-    `[spreadsheet] read ${data.rowCount} rows, ${data.columns?.length || 0} cols`,
-  )
-  return data
+  const columns =
+    options.header === false
+      ? []
+      : rows.length > 0
+      ? Object.keys(rows[0])
+      : []
+
+  return {
+    columns,
+    rows,
+    rowCount: rows.length,
+    sheetNames,
+    sheet: targetSheetName,
+  }
 }
