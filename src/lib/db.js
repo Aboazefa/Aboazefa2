@@ -159,6 +159,10 @@ function _matchFilters(row, filters) {
       if ('$lte' in expected && !(actual <= expected.$lte)) return false
       if ('$gt' in expected && !(actual > expected.$gt)) return false
       if ('$lt' in expected && !(actual < expected.$lt)) return false
+      if ('gte' in expected && !(actual >= expected.gte)) return false
+      if ('lte' in expected && !(actual <= expected.lte)) return false
+      if ('gt' in expected && !(actual > expected.gt)) return false
+      if ('lt' in expected && !(actual < expected.lt)) return false
       continue
     }
     if (actual !== expected) return false
@@ -244,6 +248,47 @@ async function _insert(scope, collection, data) {
   return { ...record }
 }
 
+async function _insertMany(scope, collection, items = [], options = {}) {
+  if (!Array.isArray(items) || items.length === 0) return []
+  const rows = await _loadCollection(scope, collection)
+  const now = _nowIso()
+  const idField = options?.idField
+  const next = rows.slice()
+  const inserted = []
+
+  for (const raw of items) {
+    const data = raw && typeof raw === 'object' ? raw : {}
+    const customId = idField && data[idField] ? String(data[idField]) : data.id
+    const id = customId || _genId()
+    const existingIdx = next.findIndex((r) => r && r.id === id)
+
+    if (existingIdx !== -1) {
+      const updated = {
+        ...next[existingIdx],
+        ...data,
+        id,
+        createdAt: next[existingIdx].createdAt || now,
+        updatedAt: now,
+      }
+      next[existingIdx] = updated
+      inserted.push({ ...updated })
+    } else {
+      const record = {
+        ...data,
+        id,
+        createdAt: data.createdAt || now,
+        updatedAt: now,
+      }
+      next.push(record)
+      inserted.push({ ...record })
+    }
+  }
+
+  await _saveCollection(scope, collection, next)
+  _emit(scope, collection, { type: 'SYNC', rows: next })
+  return inserted
+}
+
 async function _update(scope, collection, id, patch) {
   if (!id) throw new Error('Missing record id for update')
   const rows = await _loadCollection(scope, collection)
@@ -265,12 +310,26 @@ async function _update(scope, collection, id, patch) {
   return { ...updated }
 }
 
-async function _upsert(scope, collection, data) {
-  if (data && data.id) {
-    const existing = await _get(scope, collection, data.id)
+async function _increment(scope, collection, id, field, delta = 1) {
+  if (!id) throw new Error('Missing record id for increment')
+  const rows = await _loadCollection(scope, collection)
+  const idx = rows.findIndex((r) => r && r.id === id)
+  if (idx === -1) {
+    throw new Error(`Record not found in ${collection}: ${id}`)
+  }
+  const current = Number(rows[idx]?.[field]) || 0
+  const nextVal = current + (Number(delta) || 0)
+  return _update(scope, collection, id, { [field]: nextVal })
+}
+
+async function _upsert(scope, collection, data, explicitId) {
+  const targetId = explicitId || data?.id
+  if (targetId) {
+    const existing = await _get(scope, collection, targetId)
     if (existing) {
-      return _update(scope, collection, data.id, data)
+      return _update(scope, collection, targetId, { ...data, id: targetId })
     }
+    return _insert(scope, collection, { ...data, id: targetId })
   }
   return _insert(scope, collection, data)
 }
@@ -292,8 +351,10 @@ export const db = {
 
   // الكتابة والتعديل والحذف
   insert: (collection, data) => _insert('local', collection, data),
+  insertMany: (collection, items, options) => _insertMany('local', collection, items, options),
   update: (collection, id, patch) => _update('local', collection, id, patch),
-  upsert: (collection, data) => _upsert('local', collection, data),
+  increment: (collection, id, field, delta = 1) => _increment('local', collection, id, field, delta),
+  upsert: (collection, data, explicitId) => _upsert('local', collection, data, explicitId),
   delete: (collection, id) => _delete('local', collection, id),
 
   // الإحصاءات والتجميع
@@ -346,8 +407,10 @@ export const db = {
   selectAllShared: (collection, filters = {}, options = {}) => _select('local', collection, filters, { ...options, limit: undefined }),
   getShared: (collection, id) => _get('local', collection, id),
   insertShared: (collection, data) => _insert('local', collection, data),
+  insertManyShared: (collection, items, options) => _insertMany('local', collection, items, options),
   updateShared: (collection, id, patch) => _update('local', collection, id, patch),
-  upsertShared: (collection, data) => _upsert('local', collection, data),
+  incrementShared: (collection, id, field, delta = 1) => _increment('local', collection, id, field, delta),
+  upsertShared: (collection, data, explicitId) => _upsert('local', collection, data, explicitId),
   deleteShared: (collection, id) => _delete('local', collection, id),
   countShared: (collection, filters = {}) => db.count(collection, filters),
   sumShared: (collection, field, filters = {}) => db.sum(collection, field, filters),
@@ -384,3 +447,4 @@ export const db = {
 }
 
 export default db
+          
