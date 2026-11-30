@@ -64,7 +64,10 @@ export default function ReturnModal({ open, onClose, doc, products = [], onDone 
           const fresh = await db.get('products', l.productId)
           if (fresh) before = num(fresh.qty)
         } catch (e) { /* يستخدم الرصيد المعروض */ }
-        await db.increment('products', l.productId, 'qty', p.value)
+
+        const after = before + p.value
+        await db.update('products', l.productId, { qty: after })
+
         moves.push({
           productId: l.productId,
           productName: l.productName || prod?.name || '',
@@ -75,7 +78,7 @@ export default function ReturnModal({ open, onClose, doc, products = [], onDone 
           qty: p.value,
           signed: p.value,
           before,
-          after: before + p.value,
+          after,
           note: [`إرجاع من التركيب${doc.party ? ` — ${doc.party}` : ''}`, doc.docNo ? `فاتورة ${doc.docNo}` : '']
             .filter(Boolean)
             .join(' · '),
