@@ -24,6 +24,7 @@ jobs:
       - name: Build web app
         run: |
           npm ci
+          npm install xlsx
           npm run build
 
       - name: Setup Java & Android SDK
