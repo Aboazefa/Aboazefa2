@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Search, ScanLine, Trash2, Loader2, Wrench, PackagePlus } from 'lucide-react'
+import { AlertTriangle, Search, ScanLine, Trash2, Loader2, Wrench, PackagePlus } from 'lucide-react'
 import Modal from './Modal'
 import ScanModal from './ScanModal'
 import { db } from '../lib/db'
@@ -7,6 +7,12 @@ import { toast } from './Toast'
 import {
   MOVE_TYPES, findByCode, fmtNum, nextDocNo, num, parseNum, qtyOf, todayStr, unitOf,
 } from '../utils'
+
+function alertLimitOf(p) {
+  if (!p) return 0
+  const raw = p.minQty ?? p.alertQty ?? p.minStock ?? p.reorderPoint ?? p.threshold ?? 0
+  return Math.max(0, num(raw))
+}
 
 export default function MaintenanceModal({ open, onClose, products = [], docs = [], existingDoc = null, onSaved }) {
   const isAppend = Boolean(existingDoc?.id)
@@ -19,6 +25,7 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
   const [scanOpen, setScanOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [lowStockAlerts, setLowStockAlerts] = useState([])
 
   useEffect(() => {
     if (!open) return
@@ -30,6 +37,7 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
     setScanOpen(false)
     setBusy(false)
     setError('')
+    setLowStockAlerts([])
   }, [open, existingDoc])
 
   const productMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
@@ -45,6 +53,7 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
   function addProduct(p) {
     if (!p) return
     setError('')
+    setLowStockAlerts([])
     setLines((prev) => {
       const idx = prev.findIndex((l) => l.productId === p.id)
       if (idx >= 0) {
@@ -65,16 +74,18 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
   }
 
   function setQtyAt(index, value) {
+    setLowStockAlerts([])
     setLines((prev) => prev.map((l, i) => (i === index ? { ...l, qty: value } : l)))
   }
 
   function removeAt(index) {
+    setLowStockAlerts([])
     setLines((prev) => prev.filter((_, i) => i !== index))
   }
 
   const total = lines.reduce((a, l) => a + parseNum(l.qty), 0)
 
-  async function save() {
+  async function save(forceConfirm = false) {
     setError('')
     const valid = lines
       .map((l) => ({ ...l, amount: parseNum(l.qty) }))
@@ -83,18 +94,40 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
       setError('أضف صنفاً واحداً على الأقل بكمية أكبر من صفر')
       return
     }
+
+    const alerts = []
     for (const l of valid) {
       const p = productMap.get(l.productId)
       if (!p) {
         setError('أحد الأصناف لم يعد موجوداً في القائمة')
         return
       }
-      if (l.amount > qtyOf(p)) {
-        setError(`الكمية المطلوبة من «${p.name}» أكبر من الرصيد المتوفر (${fmtNum(qtyOf(p))} ${unitOf(p)})`)
+      const stock = qtyOf(p)
+      if (l.amount > stock) {
+        setError(`الكمية المطلوبة من «${p.name}» أكبر من الرصيد المتوفر (${fmtNum(stock)} ${unitOf(p)})`)
         return
+      }
+      const limit = alertLimitOf(p)
+      const after = stock - l.amount
+      if (limit > 0 && (stock <= limit || after < limit)) {
+        alerts.push({
+          productId: p.id,
+          name: p.name || 'منتج',
+          unit: unitOf(p),
+          stock,
+          amount: l.amount,
+          after,
+          limit,
+        })
       }
     }
 
+    if (!forceConfirm && alerts.length > 0) {
+      setLowStockAlerts(alerts)
+      return
+    }
+
+    setLowStockAlerts([])
     setBusy(true)
     try {
       const at = new Date().toISOString()
@@ -275,18 +308,41 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
       }
       width="lg"
       footer={
-        <div className="flex items-center gap-2">
-          <div className="flex-1 min-w-0">
-            <p className="text-[11px] text-primary/45">
-              {isAppend ? 'قطع السحب الجديد' : 'إجمالي القطع'}
-            </p>
-            <p className="num font-display font-extrabold text-[16px] text-primary leading-tight">{fmtNum(total)}</p>
+        lowStockAlerts.length > 0 ? (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="btn btn-ghost flex-1"
+              onClick={() => setLowStockAlerts([])}
+              disabled={busy}
+            >
+              تراجع وتعديل
+            </button>
+            <button
+              type="button"
+              className="btn flex-1 text-white"
+              style={{ backgroundColor: '#b4622a' }}
+              onClick={() => save(true)}
+              disabled={busy}
+            >
+              {busy ? <Loader2 size={16} className="animate-spin" /> : <AlertTriangle size={16} />}
+              تأكيد الصرف رغم التنبيه
+            </button>
           </div>
-          <button className="btn btn-primary flex-1" onClick={save} disabled={busy || !products.length}>
-            {busy ? <Loader2 size={16} className="animate-spin" /> : <Wrench size={16} />}
-            {busy ? 'جارٍ الحفظ…' : isAppend ? 'تأكيد إضافة السحب' : 'حفظ الفاتورة'}
-          </button>
-        </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            <div className="flex-1 min-w-0">
+              <p className="text-[11px] text-primary/45">
+                {isAppend ? 'قطع السحب الجديد' : 'إجمالي القطع'}
+              </p>
+              <p className="num font-display font-extrabold text-[16px] text-primary leading-tight">{fmtNum(total)}</p>
+            </div>
+            <button className="btn btn-primary flex-1" onClick={() => save(false)} disabled={busy || !products.length}>
+              {busy ? <Loader2 size={16} className="animate-spin" /> : <Wrench size={16} />}
+              {busy ? 'جارٍ الحفظ…' : isAppend ? 'تأكيد إضافة السحب' : 'حفظ الفاتورة'}
+            </button>
+          </div>
+        )
       }
     >
       {!products.length ? (
@@ -382,17 +438,23 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
                 {lines.map((l, i) => {
                   const p = productMap.get(l.productId)
                   const stock = qtyOf(p)
-                  const over = parseNum(l.qty) > stock
+                  const limit = alertLimitOf(p)
+                  const amount = parseNum(l.qty)
+                  const over = amount > stock
+                  const nearLow = !over && limit > 0 && (stock <= limit || stock - amount < limit)
                   return (
                     <div key={l.key} className="card p-2.5 flex items-center gap-2">
                       <div className="min-w-0 flex-1">
                         <p className="text-[13px] font-semibold text-primary truncate">{p?.name || 'منتج'}</p>
                         <p className="text-[10.5px] text-primary/45 num">
                           الرصيد {fmtNum(stock)} {unitOf(p)}
+                          {limit > 0 ? ` · حد التنبيه ${fmtNum(limit)}` : ''}
                         </p>
                       </div>
                       <input
-                        className={`field num !w-[76px] !px-2 text-center ${over ? '!border-[#b3261e]' : ''}`}
+                        className={`field num !w-[76px] !px-2 text-center ${
+                          over ? '!border-[#b3261e]' : nearLow ? '!border-[#b4622a]' : ''
+                        }`}
                         inputMode="decimal"
                         value={l.qty}
                         onChange={(e) => setQtyAt(i, e.target.value)}
@@ -422,6 +484,31 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
             />
           </div>
 
+          {lowStockAlerts.length > 0 ? (
+            <div className="rounded-2xl border border-[#b4622a]/35 bg-[#b4622a]/10 p-3 space-y-2">
+              <div className="flex items-center gap-2 text-[#b4622a] font-display font-bold text-[13px]">
+                <AlertTriangle size={16} className="shrink-0" />
+                <span>تنبيه انخفاض المخزون قبل إتمام الصرف</span>
+              </div>
+              <p className="text-[12px] text-primary/75 leading-relaxed">
+                الأصناف التالية رصيدها الحالي أو المتبقي بعد الصرف تحت حد التنبيه. هل تريد تأكيد الصرف؟
+              </p>
+              <div className="space-y-1.5">
+                {lowStockAlerts.map((a) => (
+                  <div
+                    key={a.productId}
+                    className="rounded-xl bg-white/80 px-2.5 py-2 text-[11.5px] flex items-center justify-between gap-2"
+                  >
+                    <span className="font-semibold text-primary truncate">{a.name}</span>
+                    <span className="num text-[#b4622a] font-semibold shrink-0">
+                      الرصيد {fmtNum(a.stock)} ← يصبح {fmtNum(a.after)} (الحد {fmtNum(a.limit)} {a.unit})
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
           {error ? (
             <p className="text-[12.5px] text-[#b3261e] bg-[#b3261e]/8 rounded-xl px-3 py-2">{error}</p>
           ) : null}
@@ -437,4 +524,4 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
       />
     </Modal>
   )
-}
+                }
