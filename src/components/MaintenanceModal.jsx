@@ -8,7 +8,9 @@ import {
   MOVE_TYPES, findByCode, fmtNum, nextDocNo, num, parseNum, qtyOf, todayStr, unitOf,
 } from '../utils'
 
-export default function MaintenanceModal({ open, onClose, products = [], docs = [], onSaved }) {
+export default function MaintenanceModal({ open, onClose, products = [], docs = [], existingDoc = null, onSaved }) {
+  const isAppend = Boolean(existingDoc?.id)
+
   const [party, setParty] = useState('قسم الصيانة')
   const [date, setDate] = useState(todayStr())
   const [note, setNote] = useState('')
@@ -20,7 +22,7 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
 
   useEffect(() => {
     if (!open) return
-    setParty('قسم الصيانة')
+    setParty(existingDoc?.party || 'قسم الصيانة')
     setDate(todayStr())
     setNote('')
     setLines([])
@@ -28,7 +30,7 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
     setScanOpen(false)
     setBusy(false)
     setError('')
-  }, [open])
+  }, [open, existingDoc])
 
   const productMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
 
@@ -95,13 +97,10 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
 
     setBusy(true)
     try {
-      const id = `doc-${Date.now()}`
-      const docNo = nextDocNo(docs)
       const at = new Date().toISOString()
-      const day = todayStr()
-      const recipient = party.trim() || 'قسم الصيانة'
-
-      const docLines = valid.map((l) => {
+      const moveDay = date || todayStr()
+      const recipient = isAppend ? (existingDoc.party || 'قسم الصيانة') : (party.trim() || 'قسم الصيانة')
+      const addedItems = valid.map((l) => {
         const p = productMap.get(l.productId)
         return {
           productId: l.productId,
@@ -112,26 +111,114 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
           returned: 0,
         }
       })
-      const totalQty = docLines.reduce((a, l) => a + l.qty, 0)
+      const addedQty = addedItems.reduce((a, l) => a + l.qty, 0)
 
-      const moveNote = [`صرف إلى ${recipient}`, `فاتورة ${docNo}`, note.trim()].filter(Boolean).join(' · ')
+      let targetId = existingDoc?.id || ''
+      let docNo = existingDoc?.docNo || ''
 
-      await db.insert('maintenance', {
-        id,
-        docNo,
-        party: recipient,
-        date,
-        note: note.trim(),
-        status: 'open',
-        lines: docLines,
-        totalQty,
-        totalCount: docLines.length,
-        returnedQty: 0,
-        at,
-      })
+      if (isAppend) {
+        targetId = existingDoc.id
+        docNo = existingDoc.docNo || ''
+        const prevLines = existingDoc.lines || []
+        const lineMap = new Map(prevLines.map((l) => [l.productId, { ...l }]))
+
+        for (const item of addedItems) {
+          const found = lineMap.get(item.productId)
+          if (found) {
+            found.qty = num(found.qty) + item.qty
+            found.unit = found.unit || item.unit
+            found.productName = found.productName || item.productName
+          } else {
+            lineMap.set(item.productId, { ...item })
+          }
+        }
+
+        const mergedLines = Array.from(lineMap.values())
+        const totalQty = mergedLines.reduce((a, l) => a + num(l.qty), 0)
+        const returnedQty = mergedLines.reduce((a, l) => a + num(l.returned), 0)
+
+        const existingWithdrawals = Array.isArray(existingDoc.withdrawals) && existingDoc.withdrawals.length
+          ? existingDoc.withdrawals
+          : prevLines.length
+            ? [{
+                id: `wd-init-${existingDoc.id}`,
+                date: existingDoc.date || moveDay,
+                at: existingDoc.at || at,
+                note: existingDoc.note || 'سحب أولي',
+                items: prevLines.map((l) => ({
+                  productId: l.productId,
+                  productName: l.productName || '',
+                  unit: l.unit || '',
+                  qty: num(l.qty),
+                })),
+              }]
+            : []
+
+        const newWithdrawal = {
+          id: `wd-${Date.now()}`,
+          date: moveDay,
+          at,
+          note: note.trim(),
+          items: addedItems.map((item) => ({
+            productId: item.productId,
+            productName: item.productName,
+            unit: item.unit,
+            qty: item.qty,
+          })),
+        }
+
+        const nextStatus = returnedQty > 0 ? 'partial' : 'open'
+
+        await db.update('maintenance', targetId, {
+          status: nextStatus,
+          lines: mergedLines,
+          totalQty,
+          totalCount: mergedLines.length,
+          returnedQty,
+          withdrawals: [...existingWithdrawals, newWithdrawal],
+          updatedAt: at,
+        })
+      } else {
+        targetId = `doc-${Date.now()}`
+        docNo = nextDocNo(docs)
+
+        const initialWithdrawal = {
+          id: `wd-${Date.now()}`,
+          date: moveDay,
+          at,
+          note: note.trim(),
+          items: addedItems.map((item) => ({
+            productId: item.productId,
+            productName: item.productName,
+            unit: item.unit,
+            qty: item.qty,
+          })),
+        }
+
+        await db.insert('maintenance', {
+          id: targetId,
+          docNo,
+          party: recipient,
+          date: moveDay,
+          note: note.trim(),
+          status: 'open',
+          lines: addedItems,
+          withdrawals: [initialWithdrawal],
+          totalQty: addedQty,
+          totalCount: addedItems.length,
+          returnedQty: 0,
+          at,
+        })
+      }
+
+      const moveNote = [
+        isAppend ? `إضافة سحب على الفاتورة ${docNo}` : `صرف إلى ${recipient}`,
+        `فاتورة ${docNo}`,
+        note.trim(),
+      ].filter(Boolean).join(' · ')
 
       const moves = []
-      for (const l of docLines) {
+      for (const l of addedItems) {
         let before = qtyOf(productMap.get(l.productId))
         try {
           const fresh = await db.get('products', l.productId)
@@ -153,17 +240,21 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
           before,
           after,
           note: moveNote,
-          day,
+          day: moveDay,
           at,
-          docId: id,
+          docId: targetId,
           docNo,
           party: recipient,
         })
       }
       await db.insertMany('movements', moves)
 
-      toast(`تم إنشاء الفاتورة ${docNo} — ${docLines.length} صنف`)
-      onSaved?.(id)
+      toast(
+        isAppend
+          ? `تمت إضافة ${fmtNum(addedQty)} قطعة إلى الفاتورة ${docNo}`
+          : `تم إنشاء الفاتورة ${docNo} — ${addedItems.length} صنف`
+      )
+      onSaved?.(targetId)
       onClose?.()
     } catch (e) {
       setError(e?.say || e?.message || 'تعذّر حفظ الفاتورة، حاول مرة أخرى')
@@ -176,18 +267,24 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
     <Modal
       open={open}
       onClose={onClose}
-      title="فاتورة صرف إلى الصيانة"
-      subtitle="أصناف متعددة بكميات مختلفة في فاتورة واحدة"
+      title={isAppend ? `إضافة سحب للفاتورة ${existingDoc?.docNo || ''}` : 'فاتورة صرف إلى الصيانة'}
+      subtitle={
+        isAppend
+          ? `الجهة: ${existingDoc?.party || 'قسم الصيانة'} — يُخصم السحب الجديد ويُوثّق بتاريخه`
+          : 'أصناف متعددة بكميات مختلفة في فاتورة واحدة'
+      }
       width="lg"
       footer={
         <div className="flex items-center gap-2">
           <div className="flex-1 min-w-0">
-            <p className="text-[11px] text-primary/45">إجمالي القطع</p>
+            <p className="text-[11px] text-primary/45">
+              {isAppend ? 'قطع السحب الجديد' : 'إجمالي القطع'}
+            </p>
             <p className="num font-display font-extrabold text-[16px] text-primary leading-tight">{fmtNum(total)}</p>
           </div>
           <button className="btn btn-primary flex-1" onClick={save} disabled={busy || !products.length}>
             {busy ? <Loader2 size={16} className="animate-spin" /> : <Wrench size={16} />}
-            {busy ? 'جارٍ الحفظ…' : 'حفظ الفاتورة'}
+            {busy ? 'جارٍ الحفظ…' : isAppend ? 'تأكيد إضافة السحب' : 'حفظ الفاتورة'}
           </button>
         </div>
       }
@@ -203,11 +300,12 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
                 className="field"
                 placeholder="قسم الصيانة / اسم الفني"
                 value={party}
+                disabled={isAppend}
                 onChange={(e) => setParty(e.target.value)}
               />
             </div>
             <div>
-              <label className="label">التاريخ</label>
+              <label className="label">{isAppend ? 'تاريخ دفعة السحب' : 'التاريخ'}</label>
               <input
                 type="date"
                 className="field num"
@@ -218,7 +316,9 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
           </div>
 
           <div>
-            <label className="label">إضافة صنف للفاتورة</label>
+            <label className="label">
+              {isAppend ? 'إضافة أصناف أو كميات جديدة للفاتورة' : 'إضافة صنف للفاتورة'}
+            </label>
             <div className="flex gap-2 mb-2">
               <div className="relative flex-1">
                 <Search size={16} className="absolute top-1/2 -translate-y-1/2 start-3 text-primary/35" />
@@ -271,7 +371,11 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
             {lines.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-primary/15 px-4 py-6 text-center">
                 <PackagePlus size={20} className="mx-auto text-primary/30" />
-                <p className="mt-1.5 text-[12.5px] text-primary/45">لم تُضف أصنافاً بعد — ابحث أو امسح الباركود.</p>
+                <p className="mt-1.5 text-[12.5px] text-primary/45">
+                  {isAppend
+                    ? 'اختر الأصناف أو الكميات الجديدة المراد إضافتها على هذه الفاتورة.'
+                    : 'لم تُضف أصنافاً بعد — ابحث أو امسح الباركود.'}
+                </p>
               </div>
             ) : (
               <div className="space-y-2">
@@ -312,7 +416,7 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
             <label className="label">ملاحظة (اختياري)</label>
             <input
               className="field"
-              placeholder="مثال: قطع لتركيب موقع العميل"
+              placeholder={isAppend ? 'مثال: دفعة اليوم الثاني لتركيب الفلتر' : 'مثال: قطع لتركيب موقع العميل'}
               value={note}
               onChange={(e) => setNote(e.target.value)}
             />
