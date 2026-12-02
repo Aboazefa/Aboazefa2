@@ -561,8 +561,9 @@ export default function Reports() {
       </div>
 
       <div className="card p-4">
-        <div className="flex items-center gap-2">
-          <Mail size={16} className="text-primary/60" />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Mail size={16} className="text-primary/60" />
             <h3 className="font-display font-bold text-primary text-[15px]">تقرير يومي على بريدك</h3>
           </div>
           {settings?.enabled ? (
@@ -618,8 +619,7 @@ export default function Reports() {
             </div>
           </>
         )}
-   </div>
+      </div>
     </div>
-  )
-}
-
+         (
+           {
