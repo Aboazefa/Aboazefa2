@@ -33,6 +33,29 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Restore or create persistent debug keystore
+        uses: actions/cache@v4
+        id: keystore-cache
+        with:
+          path: .keystore/debug.keystore
+          key: abo-hudhaifa-debug-keystore-v1
+
+      - name: Prepare persistent debug keystore
+        run: |
+          mkdir -p ~/.android .keystore
+          if [ ! -f .keystore/debug.keystore ]; then
+            keytool -genkeypair \
+              -keystore .keystore/debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Abo Hudhaifa, OU=App, O=AboHudhaifa, L=Hama, S=Hama, C=SY"
+          fi
+          cp .keystore/debug.keystore ~/.android/debug.keystore
+
       - name: Add Capacitor and build Debug APK
         run: |
           npm install @capacitor/core @capacitor/cli @capacitor/android
