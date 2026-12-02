@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { HashRouter, Routes, Route, NavLink, useLocation } from 'react-router-dom'
 import {
-  Boxes, ArrowLeftRight, FileBarChart, UserRound, Wrench,
+  Boxes, ArrowLeftRight, FileBarChart, UserRound, Wrench, Settings, Sun, Moon, Monitor, RotateCcw, X,
 } from 'lucide-react'
 import Products from './pages/Products'
 import Movements from './pages/Movements'
@@ -24,6 +24,13 @@ const DEFAULT_LOCAL_USER = {
   mode: 'offline-local',
 }
 
+const UI_SETTINGS_KEY = 'raf_ui_settings_v1'
+const DEFAULT_UI_SETTINGS = {
+  theme: 'light', // 'light' | 'dark' | 'system'
+  fontScale: 'normal', // 'normal' | 'large'
+  showHints: true,
+}
+
 function getOrCreateLocalUser() {
   try {
     const raw = localStorage.getItem(LOCAL_USER_KEY)
@@ -33,6 +40,27 @@ function getOrCreateLocalUser() {
   } catch {
     return DEFAULT_LOCAL_USER
   }
+}
+
+function getInitialUiSettings() {
+  try {
+    const raw = localStorage.getItem(UI_SETTINGS_KEY)
+    if (!raw) return DEFAULT_UI_SETTINGS
+    return { ...DEFAULT_UI_SETTINGS, ...JSON.parse(raw) }
+  } catch {
+    return DEFAULT_UI_SETTINGS
+  }
+}
+
+function applyUiSettingsToDocument(ui) {
+  const root = document.documentElement
+  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+  const resolvedTheme = ui.theme === 'system' ? (prefersDark ? 'dark' : 'light') : ui.theme
+
+  root.dataset.theme = resolvedTheme
+  root.dataset.themeMode = ui.theme
+  root.classList.toggle('dark', resolvedTheme === 'dark')
+  root.style.fontSize = ui.fontScale === 'large' ? '18px' : '16px'
 }
 
 function BrandMark({ size = 'md' }) {
@@ -51,9 +79,125 @@ function BrandMark({ size = 'md' }) {
   )
 }
 
-function Shell({ user }) {
+function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
+  if (!open) return null
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs grid place-items-center p-4" onClick={onClose}>
+      <div
+        className="card w-full max-w-md p-5 text-primary rise"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-primary/10">
+          <div className="flex items-center gap-2">
+            <Settings size={18} className="text-primary" />
+            <h2 className="font-display font-bold text-[16px]">إعدادات المظهر والواجهة</h2>
+          </div>
+          <button
+            type="button"
+            aria-label="إغلاق"
+            onClick={onClose}
+            className="w-8 h-8 rounded-lg grid place-items-center text-primary/60 hover:bg-primary/8"
+          >
+            <X size={17} />
+          </button>
+        </div>
+
+        <div className="mt-4 space-y-4">
+          <div>
+            <p className="text-xs font-semibold text-primary/70 mb-2">مظهر التطبيق</p>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { key: 'light', label: 'فاتح', icon: Sun },
+                { key: 'dark', label: 'داكن', icon: Moon },
+                { key: 'system', label: 'تلقائي', icon: Monitor },
+              ].map((opt) => {
+                const Icon = opt.icon
+                const active = ui.theme === opt.key
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => onChange({ ...ui, theme: opt.key })}
+                    className={`rounded-xl py-2.5 px-2 text-xs font-semibold border flex flex-col items-center gap-1 transition ${
+                      active
+                        ? 'bg-primary text-white border-transparent shadow-sm'
+                        : 'bg-white/70 text-primary/75 border-primary/12 hover:bg-primary/6'
+                    }`}
+                  >
+                    <Icon size={15} />
+                    <span>{opt.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold text-primary/70 mb-2">حجم الخط على الشاشة</p>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { key: 'normal', label: 'عادي' },
+                { key: 'large', label: 'كبير ومريح' },
+              ].map((opt) => {
+                const active = ui.fontScale === opt.key
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => onChange({ ...ui, fontScale: opt.key })}
+                    className={`rounded-xl py-2 px-3 text-xs font-semibold border transition ${
+                      active
+                        ? 'bg-primary text-white border-transparent shadow-sm'
+                        : 'bg-white/70 text-primary/75 border-primary/12 hover:bg-primary/6'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <label className="flex items-center justify-between gap-3 rounded-xl border border-primary/10 px-3.5 py-2.5 cursor-pointer bg-white/50">
+            <div>
+              <p className="text-xs font-semibold text-primary">إظهار التلميحات الوصفية</p>
+              <p className="text-[11px] text-primary/50">عرض شرح مختصر أسفل عنوان الصفحة</p>
+            </div>
+            <input
+              type="checkbox"
+              checked={Boolean(ui.showHints)}
+              onChange={(e) => onChange({ ...ui, showHints: e.target.checked })}
+              className="w-4 h-4 accent-[#0a453a]"
+            />
+          </label>
+        </div>
+
+        <div className="mt-5 pt-3 border-t border-primary/10 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onReset}
+            className="btn btn-ghost text-xs flex items-center gap-1.5"
+          >
+            <RotateCcw size={14} /> استعادة الافتراضي
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="btn btn-primary text-xs"
+          >
+            تم
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function Shell({ user, ui, onChangeUi, onResetUi }) {
   const scrollRef = useRef(null)
   const { pathname } = useLocation()
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const current = NAV.find((n) => n.to === pathname) || NAV[0]
   const name = user?.displayName || (user?.email ? user.email.split('@')[0] : 'حسابي')
 
@@ -107,9 +251,11 @@ function Shell({ user }) {
                   </span>
                   <span className="min-w-0">
                     <span className="block text-[13px] font-semibold leading-tight">{item.label}</span>
-                    <span className={`block text-[10.5px] mt-0.5 ${isActive ? 'text-white/60' : 'text-primary/40'}`}>
-                      {item.hint}
-                    </span>
+                    {ui.showHints ? (
+                      <span className={`block text-[10.5px] mt-0.5 ${isActive ? 'text-white/60' : 'text-primary/40'}`}>
+                        {item.hint}
+                      </span>
+                    ) : null}
                   </span>
                 </>
               )}
@@ -117,9 +263,17 @@ function Shell({ user }) {
           ))}
         </nav>
 
-        <div className="p-3">
-          <div className="gold-line mb-3" />
-          <div className="w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-primary/70">
+        <div className="p-3 space-y-2">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-primary/80 hover:bg-primary/6 transition"
+          >
+            <Settings size={15} />
+            <span>المظهر والواجهة</span>
+          </button>
+          <div className="gold-line" />
+          <div className="w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-primary/70">
             <span
               className="w-8 h-8 rounded-full text-white grid place-items-center text-[12px] font-bold shrink-0"
               style={{ backgroundImage: 'linear-gradient(145deg, #c98a3d 0%, #a86f26 100%)' }}
@@ -145,18 +299,30 @@ function Shell({ user }) {
                 <h1 className="font-display font-extrabold text-primary text-[18px] leading-none truncate">
                   {pathname === '/' ? 'رفّ المخزون' : current.label}
                 </h1>
-                <p className="text-[11px] text-primary/45 mt-1 truncate">{current.hint}</p>
+                {ui.showHints ? (
+                  <p className="text-[11px] text-primary/45 mt-1 truncate">{current.hint}</p>
+                ) : null}
               </div>
             </div>
-            <div
-              aria-label="الحساب المحلي"
-              className="md:hidden w-10 h-10 rounded-full grid place-items-center shrink-0 text-[12.5px] font-bold text-white"
-              style={{
-                backgroundImage: 'linear-gradient(145deg, #c98a3d 0%, #a86f26 100%)',
-                boxShadow: '0 8px 16px -10px rgba(10,69,58,0.9)',
-              }}
-            >
-              {user ? name.slice(0, 1).toUpperCase() : <UserRound size={17} />}
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                aria-label="إعدادات المظهر والواجهة"
+                onClick={() => setSettingsOpen(true)}
+                className="w-10 h-10 rounded-full grid place-items-center border border-primary/12 bg-white/75 text-primary hover:bg-primary/6 transition"
+              >
+                <Settings size={17} />
+              </button>
+              <div
+                aria-label="الحساب المحلي"
+                className="md:hidden w-10 h-10 rounded-full grid place-items-center shrink-0 text-[12.5px] font-bold text-white"
+                style={{
+                  backgroundImage: 'linear-gradient(145deg, #c98a3d 0%, #a86f26 100%)',
+                  boxShadow: '0 8px 16px -10px rgba(10,69,58,0.9)',
+                }}
+              >
+                {user ? name.slice(0, 1).toUpperCase() : <UserRound size={17} />}
+              </div>
             </div>
           </div>
           <div className="gold-line" />
@@ -193,21 +359,51 @@ function Shell({ user }) {
           </nav>
         </div>
       </div>
+
+      <UiSettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        ui={ui}
+        onChange={onChangeUi}
+        onReset={onResetUi}
+      />
     </div>
   )
 }
 
 export default function App() {
   const [user] = useState(() => getOrCreateLocalUser())
+  const [ui, setUi] = useState(() => getInitialUiSettings())
 
   useEffect(() => {
     document.documentElement.lang = 'ar'
     document.documentElement.dir = 'rtl'
   }, [])
 
+  useEffect(() => {
+    applyUiSettingsToDocument(ui)
+    try {
+      localStorage.setItem(UI_SETTINGS_KEY, JSON.stringify(ui))
+    } catch {
+      // تجاهل أخطاء التخزين إن وُجدت
+    }
+  }, [ui])
+
+  useEffect(() => {
+    if (ui.theme !== 'system' || !window.matchMedia) return
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const handleChange = () => applyUiSettingsToDocument(ui)
+    mq.addEventListener('change', handleChange)
+    return () => mq.removeEventListener('change', handleChange)
+  }, [ui])
+
+  function handleResetUi() {
+    setUi(DEFAULT_UI_SETTINGS)
+  }
+
   return (
     <HashRouter>
-      <Shell user={user} />
+      <Shell user={user} ui={ui} onChangeUi={setUi} onResetUi={handleResetUi} />
       <ToastHost />
     </HashRouter>
   )
