@@ -226,7 +226,7 @@ export default function Reports() {
       await buildDayPdf(pdfDay)
       toast('تقرير PDF جاهز')
     } catch (e) {
-      toast(e?.say || 'تعذّر إنشاء التقرير', 'error')
+      toast([e?.code, e?.message || e?.say].filter(Boolean).join(' — ') || 'تعذّر إنشاء التقرير', 'error')
     } finally {
       setBusy('')
     }
