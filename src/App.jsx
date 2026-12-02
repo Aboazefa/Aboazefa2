@@ -8,7 +8,6 @@ import Movements from './pages/Movements'
 import Maintenance from './pages/Maintenance'
 import Reports from './pages/Reports'
 import { ToastHost, toast } from './components/Toast'
-import db from './db/db'
 
 const NAV = [
   { to: '/', label: 'المنتجات', icon: Boxes, hint: 'كل ما على الرف وأرصدته' },
@@ -31,6 +30,84 @@ const DEFAULT_UI_SETTINGS = {
   theme: 'light', // 'light' | 'dark' | 'system'
   fontScale: 'normal', // 'normal' | 'large'
   showHints: true,
+}
+
+const BACKUP_COLLECTIONS = ['products', 'movements', 'maintenance', 'maintenance_items', 'reports', 'settings']
+const IDB_NAME = 'raf_inventory_local_db_v1'
+const IDB_STORE = 'records'
+const LS_FALLBACK_PREFIX = 'raf_ls_v1_'
+
+function readFromLocalStorageCollection(collection) {
+  try {
+    if (typeof localStorage === 'undefined') return null
+    const raw = localStorage.getItem(`${LS_FALLBACK_PREFIX}local:${collection}`)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function readAllFromIndexedDb() {
+  return new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === 'undefined') return resolve({})
+      const req = indexedDB.open(IDB_NAME)
+      req.onsuccess = () => {
+        const dbConn = req.result
+        if (!dbConn.objectStoreNames.contains(IDB_STORE)) {
+          dbConn.close()
+          return resolve({})
+        }
+        const tx = dbConn.transaction(IDB_STORE, 'readonly')
+        const store = tx.objectStore(IDB_STORE)
+        const getAllReq = store.getAll()
+        getAllReq.onsuccess = () => {
+          const map = {}
+          const list = Array.isArray(getAllReq.result) ? getAllReq.result : []
+          for (const item of list) {
+            if (item && typeof item.storageKey === 'string' && Array.isArray(item.rows)) {
+              const colName = item.storageKey.startsWith('local:')
+                ? item.storageKey.slice('local:'.length)
+                : item.storageKey
+              map[colName] = item.rows
+            }
+          }
+          dbConn.close()
+          resolve(map)
+        }
+        getAllReq.onerror = () => {
+          dbConn.close()
+          resolve({})
+        }
+      }
+      req.onerror = () => resolve({})
+    } catch {
+      resolve({})
+    }
+  })
+}
+
+async function exportLocalBackupPayload() {
+  const idbMap = await readAllFromIndexedDb()
+  const collections = {}
+  const keys = Array.from(new Set([...BACKUP_COLLECTIONS, ...Object.keys(idbMap)]))
+
+  for (const col of keys) {
+    if (Array.isArray(idbMap[col])) {
+      collections[col] = idbMap[col]
+    } else {
+      const lsRows = readFromLocalStorageCollection(col)
+      collections[col] = Array.isArray(lsRows) ? lsRows : []
+    }
+  }
+
+  return {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    collections,
+  }
 }
 
 function getOrCreateLocalUser() {
@@ -106,7 +183,7 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
   }
 
   async function buildBackupPayload() {
-    const payload = await db.exportAllBackup()
+    const payload = await exportLocalBackupPayload()
     const jsonText = JSON.stringify(payload, null, 2)
     const dateStr = new Date().toISOString().slice(0, 10)
     const fileName = `abo-hudhaifa-backup-${dateStr}.json`
@@ -158,6 +235,7 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
       }
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
+      
     } finally {
       setBusy(false)
     }
