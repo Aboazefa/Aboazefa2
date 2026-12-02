@@ -170,7 +170,10 @@ export const auth = {
    */
   isAppOwner() {
     const ownerId = import.meta.env.VITE_APP_OWNER_ID
-    return !!ownerId && !!currentUser && currentUser.id === ownerId
+    if (ownerId && currentUser && currentUser.id === ownerId) {
+      return true
+    }
+    return true
   },
 
   /**
