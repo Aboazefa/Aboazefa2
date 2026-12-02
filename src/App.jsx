@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { HashRouter, Routes, Route, NavLink, useLocation } from 'react-router-dom'
 import {
-  Boxes, ArrowLeftRight, FileBarChart, UserRound, Wrench, Settings, Sun, Moon, Monitor, RotateCcw, X,
+  Boxes, ArrowLeftRight, FileBarChart, UserRound, Wrench, Settings, Sun, Moon, Monitor, RotateCcw, X, Mail, Download, Copy, Check,
 } from 'lucide-react'
 import Products from './pages/Products'
 import Movements from './pages/Movements'
 import Maintenance from './pages/Maintenance'
 import Reports from './pages/Reports'
-import { ToastHost } from './components/Toast'
+import { ToastHost, toast } from './components/Toast'
+import db from './db'
 
 const NAV = [
   { to: '/', label: 'المنتجات', icon: Boxes, hint: 'كل ما على الرف وأرصدته' },
@@ -25,6 +26,7 @@ const DEFAULT_LOCAL_USER = {
 }
 
 const UI_SETTINGS_KEY = 'raf_ui_settings_v1'
+const BACKUP_EMAIL_KEY = 'raf_backup_email_v1'
 const DEFAULT_UI_SETTINGS = {
   theme: 'light', // 'light' | 'dark' | 'system'
   fontScale: 'normal', // 'normal' | 'large'
@@ -49,6 +51,14 @@ function getInitialUiSettings() {
     return { ...DEFAULT_UI_SETTINGS, ...JSON.parse(raw) }
   } catch {
     return DEFAULT_UI_SETTINGS
+  }
+}
+
+function getSavedBackupEmail() {
+  try {
+    return localStorage.getItem(BACKUP_EMAIL_KEY) || ''
+  } catch {
+    return ''
   }
 }
 
@@ -80,18 +90,116 @@ function BrandMark({ size = 'md' }) {
 }
 
 function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
+  const [backupEmail, setBackupEmail] = useState(() => getSavedBackupEmail())
+  const [busy, setBusy] = useState(false)
+  const [copied, setCopied] = useState(false)
+
   if (!open) return null
 
+  function handleEmailChange(val) {
+    setBackupEmail(val)
+    try {
+      localStorage.setItem(BACKUP_EMAIL_KEY, val.trim())
+    } catch {
+      // تجاهل أخطاء التخزين
+    }
+  }
+
+  async function buildBackupPayload() {
+    const payload = await db.exportAllBackup()
+    const jsonText = JSON.stringify(payload, null, 2)
+    const dateStr = new Date().toISOString().slice(0, 10)
+    const fileName = `abo-hudhaifa-backup-${dateStr}.json`
+    const cols = payload.collections || {}
+    const summaryLines = Object.entries(cols).map(
+      ([col, rows]) => `- ${col}: ${Array.isArray(rows) ? rows.length : 0} سجل`
+    )
+    return { payload, jsonText, fileName, summaryText: summaryLines.join('\n') }
+  }
+
+  function downloadJsonFile(jsonText, fileName) {
+    const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileName
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  async function handleDownloadJson() {
+    setBusy(true)
+    try {
+      const { jsonText, fileName } = await buildBackupPayload()
+      downloadJsonFile(jsonText, fileName)
+      toast?.success ? toast.success(`تم تنزيل ${fileName}`) : null
+    } catch {
+      toast?.error ? toast.error('تعذر تصدير النسخة الاحتياطية') : null
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleCopyJson() {
+    setBusy(true)
+    try {
+      const { jsonText } = await buildBackupPayload()
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(jsonText)
+      } else {
+        const ta = document.createElement('textarea')
+        ta.value = jsonText
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        ta.remove()
+      }
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleSendEmailBackup() {
+    setBusy(true)
+    try {
+      const { jsonText, fileName, summaryText, payload } = await buildBackupPayload()
+      downloadJsonFile(jsonText, fileName)
+
+      const subject = encodeURIComponent(`نسخة احتياطية JSON - رفّ المخزون (${payload.exportedAt.slice(0, 10)})`)
+      const bodyRaw = [
+        'مرحباً،',
+        'هذه نسخة احتياطية من بيانات تطبيق رفّ المخزون بصيغة JSON.',
+        `تاريخ التصدير: ${payload.exportedAt}`,
+        'ملخص السجلات:',
+        summaryText,
+        '',
+        `ملاحظة: تم تنزيل الملف (${fileName}) على الجهاز؛ يُرجى إرفاقه إذا لم يُرفق تلقائياً، أو لصق محتوى JSON المنسوخ.`,
+      ].join('\n')
+
+      const toParam = encodeURIComponent((backupEmail || '').trim())
+      const mailtoUrl = `mailto:${toParam}?subject=${subject}&body=${encodeURIComponent(bodyRaw)}`
+      window.location.href = mailtoUrl
+    } catch {
+      toast?.error ? toast.error('تعذر تجهيز النسخة الاحتياطية للبريد') : null
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs grid place-items-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs grid place-items-center p-4 overflow-y-auto" onClick={onClose}>
       <div
-        className="card w-full max-w-md p-5 text-primary rise"
+        className="card w-full max-w-md p-5 text-primary rise my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-2 pb-3 border-b border-primary/10">
           <div className="flex items-center gap-2">
             <Settings size={18} className="text-primary" />
-            <h2 className="font-display font-bold text-[16px]">إعدادات المظهر والواجهة</h2>
+            <h2 className="font-display font-bold text-[16px]">إعدادات المظهر والنسخ الاحتياطي</h2>
           </div>
           <button
             type="button"
@@ -171,6 +279,52 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
               className="w-4 h-4 accent-[#0a453a]"
             />
           </label>
+
+          <div className="pt-3 border-t border-primary/10 space-y-2.5">
+            <p className="text-xs font-semibold text-primary/80">نسخ احتياطي JSON عبر البريد الإلكتروني</p>
+            <div>
+              <label className="label">البريد الإلكتروني المستلم للنسخة</label>
+              <input
+                type="email"
+                dir="ltr"
+                value={backupEmail}
+                onChange={(e) => handleEmailChange(e.target.value)}
+                placeholder="name@example.com"
+                className="field text-xs"
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleSendEmailBackup}
+              className="btn btn-primary w-full text-xs"
+            >
+              <Mail size={15} />
+              <span>إرسال نسخة JSON عبر البريد</span>
+            </button>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleDownloadJson}
+                className="btn btn-ghost text-xs"
+              >
+                <Download size={14} />
+                <span>تنزيل JSON</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleCopyJson}
+                className="btn btn-ghost text-xs"
+              >
+                {copied ? <Check size={14} /> : <Copy size={14} />}
+                <span>{copied ? 'تم النسخ' : 'نسخ JSON'}</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="mt-5 pt-3 border-t border-primary/10 flex items-center justify-between gap-2">
@@ -270,7 +424,7 @@ function Shell({ user, ui, onChangeUi, onResetUi }) {
             className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-primary/80 hover:bg-primary/6 transition"
           >
             <Settings size={15} />
-            <span>المظهر والواجهة</span>
+            <span>المظهر والنسخ الاحتياطي</span>
           </button>
           <div className="gold-line" />
           <div className="w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-primary/70">
@@ -307,7 +461,7 @@ function Shell({ user, ui, onChangeUi, onResetUi }) {
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                aria-label="إعدادات المظهر والواجهة"
+                aria-label="إعدادات المظهر والنسخ الاحتياطي"
                 onClick={() => setSettingsOpen(true)}
                 className="w-10 h-10 rounded-full grid place-items-center border border-primary/12 bg-white/75 text-primary hover:bg-primary/6 transition"
               >
@@ -383,7 +537,7 @@ export default function App() {
   useEffect(() => {
     applyUiSettingsToDocument(ui)
     try {
-      localStorage.setItem(UI_SETTINGS_KEY, JSON.stringify(ui))
+    localStorage.setItem(UI_SETTINGS_KEY, JSON.stringify(ui))
     } catch {
       // تجاهل أخطاء التخزين إن وُجدت
     }
