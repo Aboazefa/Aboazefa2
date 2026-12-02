@@ -150,5 +150,80 @@ export default function Maintenance() {
                     </p>
                   </div>
                   <div className="text-left shrink-0">
-                    <p className="text-
-                    
+                    <p className="text-[10.5px] text-primary/40">متبقٍ</p>
+                    <p
+                      className="num font-display font-extrabold text-[17px] leading-tight"
+                      style={{ color: remain > 0 ? '#b4622a' : '#1f7a5c' }}
+                    >
+                      {fmtNum(remain)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-2.5 flex gap-2">
+                  <button
+                    className="btn btn-ghost flex-1 !min-h-0 !py-2 !text-[12.5px]"
+                    onClick={() => setDetailId(d.id)}
+                  >
+                    تفاصيل الفاتورة <ChevronLeft size={14} />
+                  </button>
+                  {remain > 0 ? (
+                    <button
+                      className="btn flex-1 !min-h-0 !py-2 !text-[12.5px] text-white"
+                      style={{ backgroundColor: '#6b4b8a' }}
+                      onClick={() => setReturnId(d.id)}
+                    >
+                      <RotateCcw size={14} /> إرجاع
+                    </button>
+                  ) : null}
+                  {d.status !== 'closed' ? (
+                    <button
+                      className="btn btn-ghost !min-h-0 !py-2 !px-3"
+                      title="إنهاء الفاتورة وإغلاقها"
+                      aria-label="إغلاق الفاتورة"
+                      onClick={() => setCloseId(d.id)}
+                    >
+                      <CheckCircle2 size={16} />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      <MaintenanceModal
+        open={createOpen || Boolean(appendDoc)}
+        onClose={() => { setCreateOpen(false); setAppendId('') }}
+        products={products}
+        docs={docs}
+        existingDoc={appendDoc}
+        onSaved={(id) => { setAppendId(''); setDetailId(id) }}
+      />
+
+      <MaintenanceDocModal
+        open={Boolean(detail)}
+        doc={detail}
+        onClose={() => setDetailId('')}
+        onDone={() => setDetailId('')}
+        onAddItems={(d) => { setDetailId(''); setAppendId(d.id) }}
+        onReturn={(d) => { setDetailId(''); setReturnId(d.id) }}
+      />
+
+      <CloseDocModal
+        open={Boolean(closeDoc)}
+        doc={closeDoc}
+        onClose={() => setCloseId('')}
+        onDone={() => setCloseId('')}
+      />
+
+      <ReturnModal
+        open={Boolean(returnDoc)}
+        doc={returnDoc}
+        products={products}
+        onClose={() => setReturnId('')}
+      />
+    </div>
+  )
+}
