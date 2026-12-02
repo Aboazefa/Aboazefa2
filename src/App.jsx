@@ -8,7 +8,7 @@ import Movements from './pages/Movements'
 import Maintenance from './pages/Maintenance'
 import Reports from './pages/Reports'
 import { ToastHost, toast } from './components/Toast'
-import db from './db'
+import db from './db/db'
 
 const NAV = [
   { to: '/', label: 'المنتجات', icon: Boxes, hint: 'كل ما على الرف وأرصدته' },
