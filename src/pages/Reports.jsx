@@ -290,7 +290,7 @@ export default function Reports() {
       await download.saveFile(file, `مخزون-${todayStr()}.xlsx`)
       toast('ملف الإكسل جاهز')
     } catch (e) {
-      toast(e?.say || 'تعذّر إنشاء ملف الإكسل', 'error')
+      toast([e?.code, e?.message || e?.say].filter(Boolean).join(' — ') || 'تعذّر إنشاء التقرير', 'error')
     } finally {
       setBusy('')
     }
