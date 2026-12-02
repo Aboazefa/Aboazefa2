@@ -13,6 +13,7 @@ import { findByCode, fmtNum, isLow, minOf, qtyOf, statusOf, unitOf } from '../ut
 
 const FILTERS = [
   { key: 'all', label: 'الكل' },
+  { key: 'available', label: 'متوفر' },
   { key: 'low', label: 'منخفض' },
   { key: 'out', label: 'منتهي' },
 ]
@@ -34,8 +35,9 @@ export default function Products() {
   const counts = useMemo(() => {
     const low = products.filter((p) => qtyOf(p) > 0 && isLow(p)).length
     const out = products.filter((p) => qtyOf(p) <= 0).length
+    const available = Math.max(0, products.length - low - out)
     const totalQty = products.reduce((a, p) => a + qtyOf(p), 0)
-    return { all: products.length, low, out, totalQty }
+    return { all: products.length, available, low, out, totalQty }
   }, [products])
 
   const shown = useMemo(() => {
@@ -43,6 +45,7 @@ export default function Products() {
     return products
       .filter((p) => (q ? `${p.name || ''} ${p.sku || ''} ${p.barcode || ''} ${p.category || ''}`.toLowerCase().includes(q) : true))
       .filter((p) => {
+        if (filter === 'available') return qtyOf(p) > 0 && !isLow(p)
         if (filter === 'low') return qtyOf(p) > 0 && isLow(p)
         if (filter === 'out') return qtyOf(p) <= 0
         return true
@@ -121,7 +124,7 @@ export default function Products() {
             <div className="hero-pill px-3.5 py-2 text-center">
               <p className="text-[10px] text-white/55">متوفر</p>
               <p className="num font-display text-[17px] font-bold text-white leading-tight">
-                {fmtNum(counts.all - counts.low - counts.out)}
+                {fmtNum(counts.available)}
               </p>
             </div>
             <div className="hero-pill px-3.5 py-2 text-center">
