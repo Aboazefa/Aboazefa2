@@ -284,28 +284,11 @@ export default function Reports() {
 </body>
 </html>`
 
-    const iframe = document.createElement('iframe')
-    iframe.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;height:1200px;border:0;'
-    document.body.appendChild(iframe)
-
-    const doc = iframe.contentDocument
-    if (!doc) {
-      iframe.remove()
-      throw new Error('تعذّر فتح نافذة الطباعة')
-    }
-    doc.open()
-    doc.write(html)
-    doc.close()
-
-    setTimeout(() => {
-      try {
-        iframe.contentWindow?.focus()
-        iframe.contentWindow?.print()
-      } finally {
-        setTimeout(() => iframe.remove(), 3000)
-      }
-    }, 250)
+        const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
+    const file = new File([blob], `جرد-${day}.html`, { type: 'text/html;charset=utf-8' })
+    await download.saveFile(file, `جرد-${day}.html`)
   }
+  
 
   async function onDailyPdf() {
     setBusy('pdf')
@@ -318,7 +301,7 @@ export default function Reports() {
           db.selectAll('movements', { day: pdfDay }),
           db.selectAll('products', {}, { max: 5000 }),
         ])
-        printReportFallback(pdfDay, rows, prods)
+       await printReportFallback(pdfDay, rows, prods)
         toast('تم فتح نافذة حفظ/طباعة PDF محلياً')
       } catch (err) {
         toast(err?.message || 'تعذّر إنشاء التقرير', 'error')
