@@ -559,7 +559,8 @@ export default function Reports() {
           {top.length ? <Chart spec={bar} /> : <p className="py-12 text-center text-[12.5px] text-primary/40">لا سحب في هذه الفترة</p>}
         </div>
       </div>
-       <div className="card p-4">
+
+      <div className="card p-4">
         <div className="flex items-center gap-2">
           <FileText size={16} className="text-primary/60" />
           <h3 className="font-display font-bold text-primary text-[15px]">الجرد اليومي PDF</h3>
@@ -584,5 +585,67 @@ export default function Reports() {
           </button>
         </div>
       </div>
-           (
-            {
+
+      <div className="card p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Mail size={16} className="text-primary/60" />
+            <h3 className="font-display font-bold text-primary text-[15px]">تقرير يومي على بريدك</h3>
+          </div>
+          {settings?.enabled ? (
+            <span className="flex items-center gap-1 rounded-full bg-[#1f7a5c]/10 text-[#1f7a5c] px-2.5 py-1 text-[11px] font-bold">
+              <CheckCircle2 size={12} /> مُفعّل
+            </span>
+          ) : null}
+        </div>
+        <p className="mt-1 text-[12.5px] text-primary/55 leading-relaxed">
+          يصل بريدك كل يوم بملخص حركة الـ٢٤ ساعة الماضية: كل منتج، كميته ونوع الحركة. يبقى PDF الجرد اليومي بضغطة واحدة من التطبيق.
+        </p>
+
+        {!isOwner ? (
+          <p className="mt-3 rounded-xl bg-primary/6 px-3 py-2 text-[12px] text-primary/55">
+            هذا الخيار متاح لحساب صاحب التطبيق فقط.
+          </p>
+        ) : (
+          <>
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
+              <input
+                className="field"
+                type="email"
+                inputMode="email"
+                placeholder="بريدك الإلكتروني"
+                value={addr}
+                onChange={(e) => setAddr(e.target.value)}
+              />
+              <div className="relative">
+                <Clock size={15} className="absolute top-1/2 -translate-y-1/2 start-3 text-primary/35" />
+                <input
+                  className="field num !ps-9 sm:w-[140px]"
+                  type="time"
+                  value={time}
+                  onChange={(e) => setTime(e.target.value || '21:00')}
+                />
+              </div>
+            </div>
+            <div className="mt-2.5 flex flex-col sm:flex-row gap-2">
+              <button className="btn btn-primary flex-1" onClick={enableDaily} disabled={busy === 'mail'}>
+                {busy === 'mail' ? <Loader2 size={16} className="animate-spin" /> : <Mail size={16} />}
+                {settings?.enabled ? 'تحديث التقرير اليومي' : 'تفعيل التقرير اليومي'}
+              </button>
+              {settings?.enabled ? (
+                <button className="btn btn-ghost" onClick={disableDaily} disabled={busy === 'mail'}>
+                  <AlertTriangle size={15} />
+                  إيقاف
+                </button>
+              ) : null}
+              <button className="btn btn-ghost" onClick={sendTest} disabled={busy === 'test'}>
+                {busy === 'test' ? <Loader2 size={16} className="animate-spin" /> : <Send size={15} />}
+                إرسال تجربة
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
