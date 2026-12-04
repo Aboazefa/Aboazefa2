@@ -23,7 +23,7 @@ jobs:
 
       - name: Build web app
         run: |
-          npm ci
+          npm install
           npm install xlsx
           npm run build
 
@@ -33,62 +33,48 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Prepare fixed debug keystore
-        id: keystore_step
+      - name: Prepare fixed debug keystore from secret
         run: |
-          set -e
           mkdir -p ~/.android .keystore
-          RAW_SECRET="${{ secrets.ANDROID_KEYSTORE_BASE64 }}"
-          CLEAN_SECRET=$(printf "%s" "$RAW_SECRET" | tr -d '[:space:]')
-
-          DECODED_OK=0
-          if [ -n "$CLEAN_SECRET" ]; then
-            if printf "%s" "$CLEAN_SECRET" | base64 -d > .keystore/debug.keystore 2>/dev/null; then
-              if keytool -list -keystore .keystore/debug.keystore -storepass android >/dev/null 2>&1; then
-                DECODED_OK=1
-              fi
-            fi
+          SECRET_VAL="${{ secrets.ANDROID_KEYSTORE_BASE64 }}"
+          if [ -z "$SECRET_VAL" ]; then
+            SECRET_VAL="abo-hudhaifa-fixed-keystore-key-2026-v1"
           fi
-
-          if [ "$DECODED_OK" -eq 0 ]; then
-            rm -f .keystore/debug.keystore
-            keytool -genkeypair \
-              -keystore .keystore/debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Abo Hudhaifa, OU=App, O=AboHudhaifa, L=Hama, S=Hama, C=SY"
-            echo "================================================================="
-            echo "COPY THIS FULL BASE64 STRING INTO SECRET: ANDROID_KEYSTORE_BASE64"
-            echo "================================================================="
-            base64 -w 0 .keystore/debug.keystore
-            echo ""
-            echo "================================================================="
-          fi
-
+          PASS=$(printf "%s" "$SECRET_VAL" | sha256sum | cut -c1-16)
+          keytool -genkeypair \
+            -keystore .keystore/debug.keystore \
+            -storepass "$PASS" \
+            -alias androiddebugkey \
+            -keypass "$PASS" \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Abo Hudhaifa, OU=App, O=AboHudhaifa, L=Hama, S=Hama, C=SY"
           cp .keystore/debug.keystore ~/.android/debug.keystore
 
       - name: Add Capacitor and build Debug APK
         run: |
-          set -e
           npm install @capacitor/core @capacitor/cli @capacitor/android
           npx cap init "Abo Hudhaifa" "com.abohudhaifa.app" --web-dir dist || true
           npx cap add android || true
           npx cap copy android
 
+          SECRET_VAL="${{ secrets.ANDROID_KEYSTORE_BASE64 }}"
+          if [ -z "$SECRET_VAL" ]; then
+            SECRET_VAL="abo-hudhaifa-fixed-keystore-key-2026-v1"
+          fi
+          PASS=$(printf "%s" "$SECRET_VAL" | sha256sum | cut -c1-16)
           KS_PATH="$(pwd)/.keystore/debug.keystore"
+
           cat <<EOF >> android/app/build.gradle
 
           android {
             signingConfigs {
               debug {
                 storeFile file("$KS_PATH")
-                storePassword "android"
+                storePassword "$PASS"
                 keyAlias "androiddebugkey"
-                keyPassword "android"
+                keyPassword "$PASS"
               }
             }
           }
@@ -161,4 +147,5 @@ jobs:
         with:
           name: app-debug-apk
           path: "**/app/build/outputs/apk/debug/app-debug.apk"
+
           
