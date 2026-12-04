@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  FileText, FileSpreadsheet, Mail, Clock, CheckCircle2, Loader2, Send, AlertTriangle,
+  FileText, FileSpreadsheet, Mail, Clock, CheckCircle2, Loader2, Send, AlertTriangle, Printer, X,
 } from 'lucide-react'
 import Chart from '../components/Chart'
 import { db } from '../lib/db'
@@ -23,125 +23,13 @@ const PERIODS = [
 
 const SETTINGS_ID = 'report-settings'
 
-function buildArabicReportHtml(day, rows, prods) {
-  const ins = rows.filter((r) => r.type === 'in')
-  const outs = rows.filter((r) => r.type === 'out')
-  const rets = rows.filter((r) => r.type === 'return')
-  const issues = rows.filter((r) => r.type === 'issue')
-  const counts = rows.filter((r) => r.type === 'count')
-
-  const sumIn = ins.reduce((a, r) => a + (Number(r.qty) || 0), 0)
-  const sumOut = outs.reduce((a, r) => a + (Number(r.qty) || 0), 0)
-  const sumRet = rets.reduce((a, r) => a + (Number(r.qty) || 0), 0)
-  const sumIssue = issues.reduce((a, r) => a + (Number(r.qty) || 0), 0)
-  const net = sumIn + sumRet - sumOut - sumIssue
-
-  const esc = (v) =>
-    String(v ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-
-  const moveRowsHtml = (list) =>
-    list
-      .map(
-        (r) => `
-        <tr>
-          <td>${esc(r.productName || '')}</td>
-          <td>${esc(fmtNum(r.qty))}</td>
-          <td>${esc(r.unit || '')}</td>
-          <td>${esc(fmtNum(r.after))}</td>
-          <td>${esc(fmtTime(r.at || r.createdAt))}</td>
-          <td>${esc(r.note || '')}</td>
-        </tr>`,
-      )
-      .join('')
-
-  const prodRowsHtml = prods
-    .map(
-      (p) => `
-      <tr>
-        <td>${esc(p.name || '')}</td>
-        <td>${esc(p.sku || '')}</td>
-        <td>${esc(fmtNum(p.qty))}</td>
-        <td>${esc(p.unit || '')}</td>
-        <td>${esc(fmtNum(p.minQty))}</td>
-      </tr>`,
-    )
-    .join('')
-
-  return `<!DOCTYPE html>
-<html dir="rtl" lang="ar">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>الجرد اليومي ${esc(day)}</title>
-  <style>
-    body { font-family: Tahoma, Arial, sans-serif; margin: 16px; color: #111; background: #fff; }
-    .top-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
-    .print-btn { background: #0f4c43; color: #fff; border: 0; padding: 9px 16px; border-radius: 8px; font-size: 13px; font-weight: bold; cursor: pointer; }
-    h1 { font-size: 18px; margin: 0; color: #0f4c43; }
-    h2 { font-size: 14px; margin: 16px 0 6px; color: #0f4c43; }
-    .summary { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 12px; font-size: 12.5px; }
-    .box { border: 1px solid #d5dcd9; border-radius: 8px; padding: 8px 10px; background: #f8faf9; }
-    table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 12px; }
-    th, td { border: 1px solid #ccc; padding: 6px 8px; text-align: right; }
-    th { background: #eef3f1; }
-    @media print { .print-btn { display: none; } }
-  </style>
-</head>
-<body>
-  <div class="top-bar">
-    <h1>الجرد اليومي — ${esc(fmtDate(day + 'T00:00:00'))}</h1>
-    <button class="print-btn" onclick="window.print()">حفظ / طباعة PDF</button>
-  </div>
-
-  <div class="summary">
-    <div class="box">إجمالي الوارد: <b>${esc(fmtNum(sumIn))}</b> (${esc(fmtNum(ins.length))} حركة)</div>
-    <div class="box">إجمالي الصادر: <b>${esc(fmtNum(sumOut))}</b> (${esc(fmtNum(outs.length))} حركة)</div>
-    <div class="box">إجمالي المرتجع: <b>${esc(fmtNum(sumRet))}</b> (${esc(fmtNum(rets.length))} حركة)</div>
-    <div class="box">صرف الصيانة: <b>${esc(fmtNum(sumIssue))}</b> (${esc(fmtNum(issues.length))} فاتورة)</div>
-    <div class="box">صافي الحركة: <b>${esc(fmtNum(net))}</b></div>
-    <div class="box">إجمالي الحركات / الجرد: <b>${esc(fmtNum(rows.length))}</b> / <b>${esc(fmtNum(counts.length))}</b></div>
-  </div>
-
-  ${ins.length ? `<h2>الوارد</h2><table><thead><tr><th>المنتج</th><th>الكمية</th><th>الوحدة</th><th>الرصيد بعدها</th><th>الوقت</th><th>ملاحظة</th></tr></thead><tbody>${moveRowsHtml(ins)}</tbody></table>` : ''}
-  ${outs.length ? `<h2>الصادر</h2><table><thead><tr><th>المنتج</th><th>الكمية</th><th>الوحدة</th><th>الرصيد بعدها</th><th>الوقت</th><th>ملاحظة</th></tr></thead><tbody>${moveRowsHtml(outs)}</tbody></table>` : ''}
-  ${rets.length ? `<h2>المرتجع</h2><table><thead><tr><th>المنتج</th><th>الكمية</th><th>الوحدة</th><th>الرصيد بعدها</th><th>الوقت</th><th>ملاحظة</th></tr></thead><tbody>${moveRowsHtml(rets)}</tbody></table>` : ''}
-  ${issues.length ? `<h2>صرف الصيانة</h2><table><thead><tr><th>المنتج</th><th>الكمية</th><th>الوحدة</th><th>الرصيد بعدها</th><th>الوقت</th><th>ملاحظة</th></tr></thead><tbody>${moveRowsHtml(issues)}</tbody></table>` : ''}
-
-  <h2>أرصدة المنتجات الحالية (${esc(fmtNum(prods.length))})</h2>
-  <table><thead><tr><th>المنتج</th><th>الكود</th><th>الرصيد</th><th>الوحدة</th><th>حد التنبيه</th></tr></thead><tbody>${prodRowsHtml}</tbody></table>
-</body>
-</html>`
-}
-
-async function openReportInBrowserOrView(html) {
-  const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(html)}`
-  const nativeBrowser = typeof window !== 'undefined' ? window.Capacitor?.Plugins?.Browser : null
-
-  if (nativeBrowser?.open) {
-    await nativeBrowser.open({ url: dataUrl })
-    return
-  }
-
-  const win = window.open('', '_blank')
-  if (win && win.document) {
-    win.document.open()
-    win.document.write(html)
-    win.document.close()
-    return
-  }
-
-  window.location.href = dataUrl
-}
-
 export default function Reports() {
   const [period, setPeriod] = useState('today')
   const [kpi, setKpi] = useState({ inQty: 0, outQty: 0, retQty: 0, issueQty: 0, count: 0 })
   const [top, setTop] = useState([])
   const [pdfDay, setPdfDay] = useState(todayStr())
   const [busy, setBusy] = useState('')
+  const [reportModal, setReportModal] = useState(null)
 
   const [settings, setSettings] = useState(null)
   const [addr, setAddr] = useState('')
@@ -195,11 +83,36 @@ export default function Reports() {
         db.selectAll('movements', { day: pdfDay }),
         db.selectAll('products', {}, { max: 5000 }),
       ])
-      const html = buildArabicReportHtml(pdfDay, rows, prods)
-      await openReportInBrowserOrView(html)
-      toast('تم فتح التقرير — اختر حفظ كـ PDF من المتصفح أو الطباعة')
+
+      const ins = rows.filter((r) => r.type === 'in')
+      const outs = rows.filter((r) => r.type === 'out')
+      const rets = rows.filter((r) => r.type === 'return')
+      const issues = rows.filter((r) => r.type === 'issue')
+      const counts = rows.filter((r) => r.type === 'count')
+
+      const sumIn = ins.reduce((a, r) => a + (Number(r.qty) || 0), 0)
+      const sumOut = outs.reduce((a, r) => a + (Number(r.qty) || 0), 0)
+      const sumRet = rets.reduce((a, r) => a + (Number(r.qty) || 0), 0)
+      const sumIssue = issues.reduce((a, r) => a + (Number(r.qty) || 0), 0)
+      const net = sumIn + sumRet - sumOut - sumIssue
+
+      setReportModal({
+        day: pdfDay,
+        rows,
+        prods,
+        ins,
+        outs,
+        rets,
+        issues,
+        counts,
+        sumIn,
+        sumOut,
+        sumRet,
+        sumIssue,
+        net,
+      })
     } catch (err) {
-      toast(err?.message || 'تعذّر فتح التقرير', 'error')
+      toast(err?.message || 'تعذّر تجهيز التقرير', 'error')
     } finally {
       setBusy('')
     }
@@ -379,6 +292,41 @@ export default function Reports() {
     [top],
   )
 
+  const renderMoveTable = (title, list) => {
+    if (!list?.length) return null
+    return (
+      <div className="mt-4">
+        <h3 className="font-display font-bold text-primary text-[13.5px] mb-2">{title}</h3>
+        <div className="overflow-x-auto border border-primary/15 rounded-lg">
+          <table className="w-full text-[11.5px] border-collapse">
+            <thead>
+              <tr className="bg-primary/8 text-primary">
+                <th className="p-2 border-b border-primary/15 text-start">المنتج</th>
+                <th className="p-2 border-b border-primary/15 text-start">الكمية</th>
+                <th className="p-2 border-b border-primary/15 text-start">الوحدة</th>
+                <th className="p-2 border-b border-primary/15 text-start">الرصيد بعدها</th>
+                <th className="p-2 border-b border-primary/15 text-start">الوقت</th>
+                <th className="p-2 border-b border-primary/15 text-start">ملاحظة</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((r, idx) => (
+                <tr key={r.id || idx} className="odd:bg-white even:bg-primary/[0.02]">
+                  <td className="p-2 border-b border-primary/10">{r.productName || ''}</td>
+                  <td className="p-2 border-b border-primary/10 num">{fmtNum(r.qty)}</td>
+                  <td className="p-2 border-b border-primary/10">{r.unit || ''}</td>
+                  <td className="p-2 border-b border-primary/10 num">{fmtNum(r.after)}</td>
+                  <td className="p-2 border-b border-primary/10 num">{fmtTime(r.at || r.createdAt)}</td>
+                  <td className="p-2 border-b border-primary/10">{r.note || ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="max-w-5xl mx-auto w-full px-4 md:px-8 py-4 md:py-6 space-y-4">
       <div className="hero-panel px-4 py-4 md:px-5 md:py-5 rise">
@@ -523,6 +471,95 @@ export default function Reports() {
           </>
         )}
       </div>
+
+      {reportModal ? (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3">
+          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-xl">
+            <div className="px-4 py-3 border-b border-primary/15 flex items-center justify-between gap-2">
+              <h2 className="font-display font-bold text-primary text-[15px]">
+                الجرد اليومي — {fmtDate(reportModal.day + 'T00:00:00')}
+              </h2>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="btn btn-primary !py-1.5 !px-3 text-[12px]"
+                >
+                  <Printer size={14} />
+                  طباعة / حفظ PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReportModal(null)}
+                  className="btn btn-ghost !py-1.5 !px-2.5 text-[12px]"
+                  aria-label="إغلاق"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 overflow-y-auto text-primary">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[12px]">
+                <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/10">
+                  إجمالي الوارد: <b className="num">{fmtNum(reportModal.sumIn)}</b>
+                </div>
+                <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/10">
+                  إجمالي الصادر: <b className="num">{fmtNum(reportModal.sumOut)}</b>
+                </div>
+                <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/10">
+                  إجمالي المرتجع: <b className="num">{fmtNum(reportModal.sumRet)}</b>
+                </div>
+                <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/10">
+                  صرف الصيانة: <b className="num">{fmtNum(reportModal.sumIssue)}</b>
+                </div>
+                <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/10">
+                  صافي الحركة: <b className="num">{fmtNum(reportModal.net)}</b>
+                </div>
+                <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/10">
+                  الحركات / الجرد: <b className="num">{fmtNum(reportModal.rows.length)}</b> / <b className="num">{fmtNum(reportModal.counts.length)}</b>
+                </div>
+              </div>
+
+              {renderMoveTable('الوارد', reportModal.ins)}
+              {renderMoveTable('الصادر', reportModal.outs)}
+              {renderMoveTable('المرتجع', reportModal.rets)}
+              {renderMoveTable('صرف الصيانة', reportModal.issues)}
+
+              <div className="mt-4">
+                <h3 className="font-display font-bold text-primary text-[13.5px] mb-2">
+                  أرصدة المنتجات الحالية ({fmtNum(reportModal.prods.length)})
+                </h3>
+                <div className="overflow-x-auto border border-primary/15 rounded-lg">
+                  <table className="w-full text-[11.5px] border-collapse">
+                    <thead>
+                      <tr className="bg-primary/8 text-primary">
+                        <th className="p-2 border-b border-primary/15 text-start">المنتج</th>
+                        <th className="p-2 border-b border-primary/15 text-start">الكود</th>
+                        <th className="p-2 border-b border-primary/15 text-start">الرصيد</th>
+                        <th className="p-2 border-b border-primary/15 text-start">الوحدة</th>
+                        <th className="p-2 border-b border-primary/15 text-start">حد التنبيه</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {reportModal.prods.map((p, idx) => (
+                        <tr key={p.id || idx} className="odd:bg-white even:bg-primary/[0.02]">
+                          <td className="p-2 border-b border-primary/10">{p.name || ''}</td>
+                          <td className="p-2 border-b border-primary/10 num">{p.sku || ''}</td>
+                          <td className="p-2 border-b border-primary/10 num">{fmtNum(p.qty)}</td>
+                          <td className="p-2 border-b border-primary/10">{p.unit || ''}</td>
+                          <td className="p-2 border-b border-primary/10 num">{fmtNum(p.minQty)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }
+              
