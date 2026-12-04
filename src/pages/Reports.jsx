@@ -121,10 +121,11 @@ export default function Reports() {
     }
   }
 
-  async function handleDownloadPdf() {
+    async function handleDownloadPdf() {
     if (!reportRef.current || !reportModal || savingPdf) return
     setSavingPdf(true)
     const fileName = `جرد-${reportModal.day}.pdf`
+    let url = ''
     try {
       const pdfBlob = await createPdfBlobFromElement(reportRef.current)
 
@@ -132,17 +133,12 @@ export default function Reports() {
         const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' })
         if (navigator.canShare({ files: [pdfFile] })) {
           await navigator.share({ files: [pdfFile], title: fileName })
+          toast('تم مشاركة/حفظ ملف PDF')
           return
         }
       }
 
-      if (download?.saveFile) {
-        await download.saveFile(pdfBlob, fileName)
-        toast('تم تجهيز ملف PDF')
-        return
-      }
-
-      const url = URL.createObjectURL(pdfBlob)
+      url = URL.createObjectURL(pdfBlob)
       const a = document.createElement('a')
       a.href = url
       a.download = fileName
@@ -150,15 +146,19 @@ export default function Reports() {
       document.body.appendChild(a)
       a.click()
       a.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 10000)
-      toast('تم طلب تنزيل ملف PDF')
+      setTimeout(() => {
+        if (url) URL.revokeObjectURL(url)
+      }, 15000)
+      toast('تم تجهيز ملف PDF للتنزيل')
     } catch (err) {
+      if (url) URL.revokeObjectURL(url)
       if (err?.name === 'AbortError') return
-      toast(err?.message || 'تعذّر إنشاء ملف PDF', 'error')
+      toast(err?.message || String(err) || 'تعذّر إنشاء ملف PDF', 'error')
     } finally {
       setSavingPdf(false)
     }
-  }
+    }
+  
 
   async function onExcel() {
     setBusy('xlsx')
