@@ -7,6 +7,7 @@ import { db } from '../lib/db'
 import { useLive } from '../lib/useLive'
 import { docs } from '../lib/docs'
 import { download } from '../lib/download'
+import { storage } from '../lib/storage'
 import { schedule } from '../lib/schedule'
 import { email } from '../lib/email'
 import { auth } from '../lib/auth'
@@ -46,8 +47,7 @@ function withTimeout(promise, ms, label = 'Timeout') {
   })
 }
 
-// بناء ملف PDF حقيقي صالح للفتح على أجهزة الأندرويد بدون انتظار الخادم
-function createLocalPdfBlob(day, rows, prods) {
+function buildArabicReportHtml(day, rows, prods) {
   const ins = rows.filter((r) => r.type === 'in')
   const outs = rows.filter((r) => r.type === 'out')
   const rets = rows.filter((r) => r.type === 'return')
@@ -60,116 +60,103 @@ function createLocalPdfBlob(day, rows, prods) {
   const sumIssue = issues.reduce((a, r) => a + (Number(r.qty) || 0), 0)
   const net = sumIn + sumRet - sumOut - sumIssue
 
-  const asciiSafe = (v) =>
+  const esc = (v) =>
     String(v ?? '')
-      .replace(/[^\x20-\x7E]/g, ' ')
-      .replace(/\\/g, '\\\\')
-      .replace(/\(/g, '\\(')
-      .replace(/\)/g, '\\)')
-      .replace(/\s+/g, ' ')
-      .trim()
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
 
-  const textLines = [
-    `Daily Inventory Report - ${asciiSafe(day)}`,
-    `In: ${asciiSafe(fmtNum(sumIn))} | Out: ${asciiSafe(fmtNum(sumOut))} | Return: ${asciiSafe(fmtNum(sumRet))} | Issue: ${asciiSafe(fmtNum(sumIssue))}`,
-    `Net: ${asciiSafe(fmtNum(net))} | Movements: ${asciiSafe(fmtNum(rows.length))} | Counts: ${asciiSafe(fmtNum(counts.length))} | Products: ${asciiSafe(fmtNum(prods.length))}`,
-    '----------------------------------------------------------------',
-    'Recent Movements:',
-    ...rows.slice(0, 32).map(
-      (r, idx) =>
-        `${idx + 1}. [${asciiSafe(r.type || '-')}] ${asciiSafe(r.productName || '-')} | Qty: ${asciiSafe(fmtNum(r.qty))} ${asciiSafe(r.unit || '')} | After: ${asciiSafe(fmtNum(r.after))}`,
-    ),
-    '----------------------------------------------------------------',
-    'Current Stock (Top 25):',
-    ...prods.slice(0, 25).map(
-      (p, idx) =>
-        `${idx + 1}. ${asciiSafe(p.name || '-')} (${asciiSafe(p.sku || '-')}) | Qty: ${asciiSafe(fmtNum(p.qty))} ${asciiSafe(p.unit || '')} | Min: ${asciiSafe(fmtNum(p.minQty))}`,
-    ),
-  ]
+  const moveRowsHtml = (list) =>
+    list
+      .map(
+        (r) => `
+        <tr>
+          <td>${esc(r.productName || '')}</td>
+          <td>${esc(fmtNum(r.qty))}</td>
+          <td>${esc(r.unit || '')}</td>
+          <td>${esc(fmtNum(r.after))}</td>
+          <td>${esc(fmtTime(r.at || r.createdAt))}</td>
+          <td>${esc(r.note || '')}</td>
+        </tr>`,
+      )
+      .join('')
 
-  // تقسيم الصفحة إلى عدة صفحات إذا زادت الأسطر حتى لا يقتطع أي سطر
-  const linesPerPage = 46
-  const pages = []
-  for (let i = 0; i < textLines.length; i += linesPerPage) {
-    pages.push(textLines.slice(i, i + linesPerPage))
-  }
-  if (!pages.length) pages.push(['Daily Inventory Report'])
-
-  // بناء كائنات PDF مع جدول XREF صحيح
-  const objects = []
-  const addObj = (content) => {
-    objects.push(content)
-    return objects.length
-  }
-
-  const catalogId = addObj('') // 1
-  const pagesId = addObj('') // 2
-  const fontId = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>') // 3
-
-  const pageIds = []
-  for (const pageLines of pages) {
-    let stream = 'BT\n/F1 10 Tf\n36 790 Td\n15 TL\n'
-    for (const line of pageLines) {
-      stream += `(${asciiSafe(line).slice(0, 96)}) Tj\nT*\n`
-    }
-    stream += 'ET\n'
-    const contentId = addObj(`<< /Length ${stream.length} >>\nstream\n${stream}endstream`)
-    const pageId = addObj(
-      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R >>`,
+  const prodRowsHtml = prods
+    .map(
+      (p) => `
+      <tr>
+        <td>${esc(p.name || '')}</td>
+        <td>${esc(p.sku || '')}</td>
+        <td>${esc(fmtNum(p.qty))}</td>
+        <td>${esc(p.unit || '')}</td>
+        <td>${esc(fmtNum(p.minQty))}</td>
+      </tr>`,
     )
-    pageIds.push(pageId)
-  }
+    .join('')
 
-  objects[catalogId - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`
-  objects[pagesId - 1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`
+  return `<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>الجرد اليومي ${esc(day)}</title>
+  <style>
+    body { font-family: Tahoma, Arial, sans-serif; margin: 18px; color: #111; background: #fff; }
+    .top-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
+    .print-btn { background: #0f4c43; color: #fff; border: 0; padding: 8px 14px; border-radius: 8px; font-size: 13px; cursor: pointer; }
+    h1 { font-size: 19px; margin: 0 0 8px; color: #0f4c43; }
+    h2 { font-size: 14px; margin: 16px 0 6px; color: #0f4c43; }
+    .summary { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 12px; font-size: 12.5px; }
+    .box { border: 1px solid #d5dcd9; border-radius: 8px; padding: 8px 10px; background: #f8faf9; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 12px; }
+    th, td { border: 1px solid #ccc; padding: 6px 8px; text-align: right; }
+    th { background: #eef3f1; }
+    @media print { .print-btn { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="top-bar">
+    <h1>الجرد اليومي — ${esc(fmtDate(day + 'T00:00:00'))}</h1>
+    <button class="print-btn" onclick="window.print()">حفظ / طباعة PDF</button>
+  </div>
 
-  let pdf = '%PDF-1.4\n'
-  const offsets = [0]
-  for (let i = 0; i < objects.length; i++) {
-    offsets.push(pdf.length)
-    pdf += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`
-  }
+  <div class="summary">
+    <div class="box">إجمالي الوارد: <b>${esc(fmtNum(sumIn))}</b> (${esc(fmtNum(ins.length))} حركة)</div>
+    <div class="box">إجمالي الصادر: <b>${esc(fmtNum(sumOut))}</b> (${esc(fmtNum(outs.length))} حركة)</div>
+    <div class="box">إجمالي المرتجع: <b>${esc(fmtNum(sumRet))}</b> (${esc(fmtNum(rets.length))} حركة)</div>
+    <div class="box">صرف الصيانة: <b>${esc(fmtNum(sumIssue))}</b> (${esc(fmtNum(issues.length))} فاتورة)</div>
+    <div class="box">صافي الحركة: <b>${esc(fmtNum(net))}</b></div>
+    <div class="box">إجمالي الحركات / الجرد: <b>${esc(fmtNum(rows.length))}</b> / <b>${esc(fmtNum(counts.length))}</b></div>
+  </div>
 
-  const xrefPos = pdf.length
-  pdf += `xref\n0 ${objects.length + 1}\n`
-  pdf += '0000000000 65535 f \n'
-  for (let i = 1; i <= objects.length; i++) {
-    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`
-  }
+  ${ins.length ? `<h2>الوارد</h2><table><thead><tr><th>المنتج</th><th>الكمية</th><th>الوحدة</th><th>الرصيد بعدها</th><th>الوقت</th><th>ملاحظة</th></tr></thead><tbody>${moveRowsHtml(ins)}</tbody></table>` : ''}
+  ${outs.length ? `<h2>الصادر</h2><table><thead><tr><th>المنتج</th><th>الكمية</th><th>الوحدة</th><th>الرصيد بعدها</th><th>الوقت</th><th>ملاحظة</th></tr></thead><tbody>${moveRowsHtml(outs)}</tbody></table>` : ''}
+  ${rets.length ? `<h2>المرتجع</h2><table><thead><tr><th>المنتج</th><th>الكمية</th><th>الوحدة</th><th>الرصيد بعدها</th><th>الوقت</th><th>ملاحظة</th></tr></thead><tbody>${moveRowsHtml(rets)}</tbody></table>` : ''}
+  ${issues.length ? `<h2>صرف الصيانة</h2><table><thead><tr><th>المنتج</th><th>الكمية</th><th>الوحدة</th><th>الرصيد بعدها</th><th>الوقت</th><th>ملاحظة</th></tr></thead><tbody>${moveRowsHtml(issues)}</tbody></table>` : ''}
 
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefPos}\n%%EOF`
-  return new Blob([pdf], { type: 'application/pdf' })
+  <h2>أرصدة المنتجات الحالية (${esc(fmtNum(prods.length))})</h2>
+  <table><thead><tr><th>المنتج</th><th>الكود</th><th>الرصيد</th><th>الوحدة</th><th>حد التنبيه</th></tr></thead><tbody>${prodRowsHtml}</tbody></table>
+</body>
+</html>`
 }
 
-async function saveLocalBlobToDevice(blob, fileName) {
-  const file = new File([blob], fileName, { type: 'application/pdf' })
-
-  // محاولة المشاركة/الحفظ عبر واجهة الجهاز إن توفرت
-  if (typeof navigator !== 'undefined' && navigator.share && navigator.canShare) {
-    try {
-      if (navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: fileName })
-        return 'share'
-      }
-    } catch (err) {
-      if (err?.name === 'AbortError') return 'cancelled'
-    }
+async function uploadAndSaveReport(day, rows, prods) {
+  const html = buildArabicReportHtml(day, rows, prods)
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
+  const fileName = `inventory-${day}.html`
+  const uploaded = await withTimeout(
+    storage.upload(blob, fileName),
+    SERVER_PDF_TIMEOUT_MS,
+    'Upload timeout',
+  )
+  if (!uploaded?.url) {
+    throw new Error('لم يتم إرجاع رابط الملف من التخزين')
   }
-
-  // تنزيل مباشر عبر رابط Blob
-  const url = URL.createObjectURL(blob)
-  try {
-    const a = document.createElement('a')
-    a.href = url
-    a.download = fileName
-    a.rel = 'noopener'
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    return 'download'
-  } finally {
-    setTimeout(() => URL.revokeObjectURL(url), 10000)
-  }
+  await withTimeout(
+    download.saveFile(uploaded.url, fileName),
+    SERVER_PDF_TIMEOUT_MS,
+    'Download timeout',
+  )
 }
 
 export default function Reports() {
@@ -382,14 +369,10 @@ export default function Reports() {
           db.selectAll('movements', { day: pdfDay }),
           db.selectAll('products', {}, { max: 5000 }),
         ])
-        const blob = createLocalPdfBlob(pdfDay, rows, prods)
-        const fileName = `جرد-${pdfDay}.pdf`
-        const mode = await saveLocalBlobToDevice(blob, fileName)
-        if (mode !== 'cancelled') {
-          toast('تم إنشاء وحفظ ملف PDF على الجهاز')
-        }
+        await uploadAndSaveReport(pdfDay, rows, prods)
+        toast('تم إرسال التقرير إلى التنزيل / المتصفح')
       } catch (err) {
-        toast(err?.message || 'تعذّر إنشاء ملف PDF', 'error')
+        toast([err?.code, err?.message || err?.say].filter(Boolean).join(' — ') || 'تعذّر إنشاء التقرير', 'error')
       }
     } finally {
       setBusy('')
