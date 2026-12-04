@@ -3,12 +3,16 @@ import html2canvas from 'html2canvas'
 
 export async function createPdfBlobFromElement(element) {
   const canvas = await html2canvas(element, {
-    scale: 2,
-    useCORS: true,
+    scale: 1.5,
+    useCORS: false,
+    allowTaint: true,
     backgroundColor: '#ffffff',
+    logging: false,
+    imageTimeout: 5000,
+    ignoreElements: (el) => el?.tagName === 'IMG' && !el?.complete,
   })
 
-  const imgData = canvas.toDataURL('image/png')
+  const imgData = canvas.toDataURL('image/jpeg', 0.92)
   const pdf = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -24,13 +28,13 @@ export async function createPdfBlobFromElement(element) {
   let heightLeft = usableHeight
   let position = margin
 
-  pdf.addImage(imgData, 'PNG', margin, position, usableWidth, usableHeight)
+  pdf.addImage(imgData, 'JPEG', margin, position, usableWidth, usableHeight)
   heightLeft -= pageHeight - margin * 2
 
   while (heightLeft > 0) {
     position = heightLeft - usableHeight + margin
     pdf.addPage()
-    pdf.addImage(imgData, 'PNG', margin, position, usableWidth, usableHeight)
+    pdf.addImage(imgData, 'JPEG', margin, position, usableWidth, usableHeight)
     heightLeft -= pageHeight - margin * 2
   }
 
