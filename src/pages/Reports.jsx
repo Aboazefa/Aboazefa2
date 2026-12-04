@@ -7,7 +7,6 @@ import { db } from '../lib/db'
 import { useLive } from '../lib/useLive'
 import { docs } from '../lib/docs'
 import { download } from '../lib/download'
-import { storage } from '../lib/storage'
 import { schedule } from '../lib/schedule'
 import { email } from '../lib/email'
 import { auth } from '../lib/auth'
@@ -23,9 +22,154 @@ const PERIODS = [
 ]
 
 const SETTINGS_ID = 'report-settings'
+const SERVER_PDF_TIMEOUT_MS = 12000
 
 function kpiRow(label, value) {
   return { k: label, v: value }
+}
+
+function withTimeout(promise, ms, label = 'Timeout') {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(Object.assign(new Error(label), { code: 'TIMEOUT' }))
+    }, ms)
+    promise.then(
+      (val) => {
+        clearTimeout(timer)
+        resolve(val)
+      },
+      (err) => {
+        clearTimeout(timer)
+        reject(err)
+      },
+    )
+  })
+}
+
+// بناء ملف PDF حقيقي صالح للفتح على أجهزة الأندرويد بدون انتظار الخادم
+function createLocalPdfBlob(day, rows, prods) {
+  const ins = rows.filter((r) => r.type === 'in')
+  const outs = rows.filter((r) => r.type === 'out')
+  const rets = rows.filter((r) => r.type === 'return')
+  const issues = rows.filter((r) => r.type === 'issue')
+  const counts = rows.filter((r) => r.type === 'count')
+
+  const sumIn = ins.reduce((a, r) => a + (Number(r.qty) || 0), 0)
+  const sumOut = outs.reduce((a, r) => a + (Number(r.qty) || 0), 0)
+  const sumRet = rets.reduce((a, r) => a + (Number(r.qty) || 0), 0)
+  const sumIssue = issues.reduce((a, r) => a + (Number(r.qty) || 0), 0)
+  const net = sumIn + sumRet - sumOut - sumIssue
+
+  const asciiSafe = (v) =>
+    String(v ?? '')
+      .replace(/[^\x20-\x7E]/g, ' ')
+      .replace(/\\/g, '\\\\')
+      .replace(/\(/g, '\\(')
+      .replace(/\)/g, '\\)')
+      .replace(/\s+/g, ' ')
+      .trim()
+
+  const textLines = [
+    `Daily Inventory Report - ${asciiSafe(day)}`,
+    `In: ${asciiSafe(fmtNum(sumIn))} | Out: ${asciiSafe(fmtNum(sumOut))} | Return: ${asciiSafe(fmtNum(sumRet))} | Issue: ${asciiSafe(fmtNum(sumIssue))}`,
+    `Net: ${asciiSafe(fmtNum(net))} | Movements: ${asciiSafe(fmtNum(rows.length))} | Counts: ${asciiSafe(fmtNum(counts.length))} | Products: ${asciiSafe(fmtNum(prods.length))}`,
+    '----------------------------------------------------------------',
+    'Recent Movements:',
+    ...rows.slice(0, 32).map(
+      (r, idx) =>
+        `${idx + 1}. [${asciiSafe(r.type || '-')}] ${asciiSafe(r.productName || '-')} | Qty: ${asciiSafe(fmtNum(r.qty))} ${asciiSafe(r.unit || '')} | After: ${asciiSafe(fmtNum(r.after))}`,
+    ),
+    '----------------------------------------------------------------',
+    'Current Stock (Top 25):',
+    ...prods.slice(0, 25).map(
+      (p, idx) =>
+        `${idx + 1}. ${asciiSafe(p.name || '-')} (${asciiSafe(p.sku || '-')}) | Qty: ${asciiSafe(fmtNum(p.qty))} ${asciiSafe(p.unit || '')} | Min: ${asciiSafe(fmtNum(p.minQty))}`,
+    ),
+  ]
+
+  // تقسيم الصفحة إلى عدة صفحات إذا زادت الأسطر حتى لا يقتطع أي سطر
+  const linesPerPage = 46
+  const pages = []
+  for (let i = 0; i < textLines.length; i += linesPerPage) {
+    pages.push(textLines.slice(i, i + linesPerPage))
+  }
+  if (!pages.length) pages.push(['Daily Inventory Report'])
+
+  // بناء كائنات PDF مع جدول XREF صحيح
+  const objects = []
+  const addObj = (content) => {
+    objects.push(content)
+    return objects.length
+  }
+
+  const catalogId = addObj('') // 1
+  const pagesId = addObj('') // 2
+  const fontId = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>') // 3
+
+  const pageIds = []
+  for (const pageLines of pages) {
+    let stream = 'BT\n/F1 10 Tf\n36 790 Td\n15 TL\n'
+    for (const line of pageLines) {
+      stream += `(${asciiSafe(line).slice(0, 96)}) Tj\nT*\n`
+    }
+    stream += 'ET\n'
+    const contentId = addObj(`<< /Length ${stream.length} >>\nstream\n${stream}endstream`)
+    const pageId = addObj(
+      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R >>`,
+    )
+    pageIds.push(pageId)
+  }
+
+  objects[catalogId - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`
+  objects[pagesId - 1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`
+
+  let pdf = '%PDF-1.4\n'
+  const offsets = [0]
+  for (let i = 0; i < objects.length; i++) {
+    offsets.push(pdf.length)
+    pdf += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`
+  }
+
+  const xrefPos = pdf.length
+  pdf += `xref\n0 ${objects.length + 1}\n`
+  pdf += '0000000000 65535 f \n'
+  for (let i = 1; i <= objects.length; i++) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`
+  }
+
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefPos}\n%%EOF`
+  return new Blob([pdf], { type: 'application/pdf' })
+}
+
+async function saveLocalBlobToDevice(blob, fileName) {
+  const file = new File([blob], fileName, { type: 'application/pdf' })
+
+  // محاولة المشاركة/الحفظ عبر واجهة الجهاز إن توفرت
+  if (typeof navigator !== 'undefined' && navigator.share && navigator.canShare) {
+    try {
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: fileName })
+        return 'share'
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return 'cancelled'
+    }
+  }
+
+  // تنزيل مباشر عبر رابط Blob
+  const url = URL.createObjectURL(blob)
+  try {
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileName
+    a.rel = 'noopener'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    return 'download'
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
+  }
 }
 
 export default function Reports() {
@@ -216,54 +360,15 @@ export default function Reports() {
       })),
     })
 
-    const file = await docs.pdf({ dir: 'rtl', title: `الجرد اليومي ${day}`, pages: [{ sections }] })
-    if (save) await download.saveFile(file, `جرد-${day}.pdf`)
-    return file
-  }
-
-  async function uploadPdfFallback(day, rows, prods) {
-    const ins = rows.filter((r) => r.type === 'in')
-    const outs = rows.filter((r) => r.type === 'out')
-    const sumIn = ins.reduce((a, r) => a + (Number(r.qty) || 0), 0)
-    const sumOut = outs.reduce((a, r) => a + (Number(r.qty) || 0), 0)
-
-    const clean = (v) =>
-      String(v ?? '')
-        .replace(/[^\x20-\x7E]/g, ' ')
-        .replace(/\\/g, '\\\\')
-        .replace(/\(/g, '\\(')
-        .replace(/\)/g, '\\)')
-
-    const lines = [
-      `Daily Inventory Report - ${clean(day)}`,
-      `In: ${clean(fmtNum(sumIn))} | Out: ${clean(fmtNum(sumOut))} | Movements: ${clean(fmtNum(rows.length))}`,
-      `Products count: ${clean(prods.length)}`,
-      ...rows.slice(0, 25).map(
-        (r) =>
-          `${clean(r.type || '')}: ${clean(r.productName || '')} | qty ${clean(fmtNum(r.qty))} | after ${clean(fmtNum(r.after))}`,
-      ),
-    ]
-
-    let stream = 'BT\n/F1 11 Tf\n40 780 Td\n14 TL\n'
-    for (const line of lines) {
-      stream += `(${line.slice(0, 95)}) Tj\nT*\n`
+    const file = await withTimeout(
+      docs.pdf({ dir: 'rtl', title: `الجرد اليومي ${day}`, pages: [{ sections }] }),
+      SERVER_PDF_TIMEOUT_MS,
+      'PDF server timeout',
+    )
+    if (save) {
+      await withTimeout(download.saveFile(file, `جرد-${day}.pdf`), SERVER_PDF_TIMEOUT_MS, 'Download timeout')
     }
-    stream += 'ET\n'
-
-    const pdfBody =
-      `%PDF-1.4\n` +
-      `1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n` +
-      `2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n` +
-      `3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n` +
-      `4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n` +
-      `5 0 obj << /Length ${stream.length} >> stream\n${stream}endstream endobj\n` +
-      `xref\n0 6\n0000000000 65535 f \n` +
-      `trailer << /Size 6 /Root 1 0 R >>\nstartxref\n9\n%%EOF`
-
-    const blob = new Blob([pdfBody], { type: 'application/pdf' })
-    const fileName = `inventory-${day}.pdf`
-    const uploaded = await storage.upload(blob, fileName)
-    await download.saveFile(uploaded.url, fileName)
+    return file
   }
 
   async function onDailyPdf() {
@@ -277,10 +382,14 @@ export default function Reports() {
           db.selectAll('movements', { day: pdfDay }),
           db.selectAll('products', {}, { max: 5000 }),
         ])
-        await uploadPdfFallback(pdfDay, rows, prods)
-        toast('تم تنزيل تقرير PDF بنجاح')
+        const blob = createLocalPdfBlob(pdfDay, rows, prods)
+        const fileName = `جرد-${pdfDay}.pdf`
+        const mode = await saveLocalBlobToDevice(blob, fileName)
+        if (mode !== 'cancelled') {
+          toast('تم إنشاء وحفظ ملف PDF على الجهاز')
+        }
       } catch (err) {
-        toast([err?.code, err?.message || err?.say].filter(Boolean).join(' — ') || 'تعذّر إنشاء ملف PDF', 'error')
+        toast(err?.message || 'تعذّر إنشاء ملف PDF', 'error')
       }
     } finally {
       setBusy('')
