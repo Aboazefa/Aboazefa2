@@ -7,7 +7,6 @@ import { db } from '../lib/db'
 import { useLive } from '../lib/useLive'
 import { docs } from '../lib/docs'
 import { download } from '../lib/download'
-import { storage } from '../lib/storage'
 import { schedule } from '../lib/schedule'
 import { email } from '../lib/email'
 import { auth } from '../lib/auth'
@@ -23,29 +22,6 @@ const PERIODS = [
 ]
 
 const SETTINGS_ID = 'report-settings'
-const SERVER_PDF_TIMEOUT_MS = 12000
-
-function kpiRow(label, value) {
-  return { k: label, v: value }
-}
-
-function withTimeout(promise, ms, label = 'Timeout') {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(Object.assign(new Error(label), { code: 'TIMEOUT' }))
-    }, ms)
-    promise.then(
-      (val) => {
-        clearTimeout(timer)
-        resolve(val)
-      },
-      (err) => {
-        clearTimeout(timer)
-        reject(err)
-      },
-    )
-  })
-}
 
 function buildArabicReportHtml(day, rows, prods) {
   const ins = rows.filter((r) => r.type === 'in')
@@ -101,10 +77,10 @@ function buildArabicReportHtml(day, rows, prods) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>الجرد اليومي ${esc(day)}</title>
   <style>
-    body { font-family: Tahoma, Arial, sans-serif; margin: 18px; color: #111; background: #fff; }
-    .top-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
-    .print-btn { background: #0f4c43; color: #fff; border: 0; padding: 8px 14px; border-radius: 8px; font-size: 13px; cursor: pointer; }
-    h1 { font-size: 19px; margin: 0 0 8px; color: #0f4c43; }
+    body { font-family: Tahoma, Arial, sans-serif; margin: 16px; color: #111; background: #fff; }
+    .top-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+    .print-btn { background: #0f4c43; color: #fff; border: 0; padding: 9px 16px; border-radius: 8px; font-size: 13px; font-weight: bold; cursor: pointer; }
+    h1 { font-size: 18px; margin: 0; color: #0f4c43; }
     h2 { font-size: 14px; margin: 16px 0 6px; color: #0f4c43; }
     .summary { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 12px; font-size: 12.5px; }
     .box { border: 1px solid #d5dcd9; border-radius: 8px; padding: 8px 10px; background: #f8faf9; }
@@ -140,23 +116,24 @@ function buildArabicReportHtml(day, rows, prods) {
 </html>`
 }
 
-async function uploadAndSaveReport(day, rows, prods) {
-  const html = buildArabicReportHtml(day, rows, prods)
-  const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
-  const fileName = `inventory-${day}.html`
-  const uploaded = await withTimeout(
-    storage.upload(blob, fileName),
-    SERVER_PDF_TIMEOUT_MS,
-    'Upload timeout',
-  )
-  if (!uploaded?.url) {
-    throw new Error('لم يتم إرجاع رابط الملف من التخزين')
+async function openReportInBrowserOrView(html) {
+  const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(html)}`
+  const nativeBrowser = typeof window !== 'undefined' ? window.Capacitor?.Plugins?.Browser : null
+
+  if (nativeBrowser?.open) {
+    await nativeBrowser.open({ url: dataUrl })
+    return
   }
-  await withTimeout(
-    download.saveFile(uploaded.url, fileName),
-    SERVER_PDF_TIMEOUT_MS,
-    'Download timeout',
-  )
+
+  const win = window.open('', '_blank')
+  if (win && win.document) {
+    win.document.open()
+    win.document.write(html)
+    win.document.close()
+    return
+  }
+
+  window.location.href = dataUrl
 }
 
 export default function Reports() {
@@ -211,169 +188,18 @@ export default function Reports() {
     return () => { alive = false }
   }, [])
 
-  async function buildDayPdf(day, { save = true } = {}) {
-    const [rows, prods] = await Promise.all([
-      db.selectAll('movements', { day }),
-      db.selectAll('products', {}, { max: 5000 }),
-    ])
-    const ins = rows.filter((r) => r.type === 'in')
-    const outs = rows.filter((r) => r.type === 'out')
-    const counts = rows.filter((r) => r.type === 'count')
-    const rets = rows.filter((r) => r.type === 'return')
-    const issues = rows.filter((r) => r.type === 'issue')
-    const sumIn = ins.reduce((a, r) => a + (Number(r.qty) || 0), 0)
-    const sumOut = outs.reduce((a, r) => a + (Number(r.qty) || 0), 0)
-    const sumRet = rets.reduce((a, r) => a + (Number(r.qty) || 0), 0)
-    const sumIssue = issues.reduce((a, r) => a + (Number(r.qty) || 0), 0)
-
-    const moveColumns = [
-      { header: 'المنتج', key: 'product' },
-      { header: 'الكمية', key: 'qty', align: 'right' },
-      { header: 'الوحدة', key: 'unit' },
-      { header: 'الرصيد بعدها', key: 'after', align: 'right' },
-      { header: 'الوقت', key: 'time' },
-      { header: 'ملاحظة', key: 'note' },
-    ]
-    const toRow = (r) => ({
-      product: r.productName || '',
-      qty: Number(r.qty) || 0,
-      unit: r.unit || '',
-      after: Number(r.after) || 0,
-      time: fmtTime(r.at || r.createdAt),
-      note: r.note || '',
-    })
-
-    const sections = [
-      {
-        type: 'cover',
-        title: 'الجرد اليومي',
-        subtitle: `رفّ المخزون — ${fmtDate(day + 'T00:00:00')}`,
-        meta: [
-          { label: 'عدد الحركات', value: String(rows.length) },
-          { label: 'إجمالي الوارد', value: fmtNum(sumIn) },
-          { label: 'إجمالي الصادر', value: fmtNum(sumOut) },
-        ],
-      },
-      { type: 'heading', text: 'ملخص اليوم' },
-      {
-        type: 'table',
-        columns: [{ header: 'البند', key: 'k' }, { header: 'القيمة', key: 'v', align: 'left' }],
-        rows: [
-          kpiRow('إجمالي الوارد', fmtNum(sumIn)),
-          kpiRow('إجمالي الصادر', fmtNum(sumOut)),
-          kpiRow('إجمالي المرتجع', fmtNum(sumRet)),
-          kpiRow('إجمالي صرف الصيانة', fmtNum(sumIssue)),
-          kpiRow('صافي الحركة', fmtNum(sumIn + sumRet - sumOut - sumIssue)),
-          kpiRow('عدد حركات الوارد', fmtNum(ins.length)),
-          kpiRow('عدد حركات الصادر', fmtNum(outs.length)),
-          kpiRow('عدد حركات المرتجع', fmtNum(rets.length)),
-          kpiRow('عدد فواتير الصرف', fmtNum(issues.length)),
-          kpiRow('عدد عمليات الجرد', fmtNum(counts.length)),
-        ],
-      },
-    ]
-
-    if (ins.length) {
-      sections.push({ type: 'heading', text: 'الوارد' })
-      sections.push({ type: 'table', columns: moveColumns, rows: ins.map(toRow) })
-    }
-    if (outs.length) {
-      sections.push({ type: 'heading', text: 'الصادر' })
-      sections.push({ type: 'table', columns: moveColumns, rows: outs.map(toRow) })
-    }
-    const issueColumns = [
-      { header: 'الصنف', key: 'product' },
-      { header: 'الكمية', key: 'qty', align: 'right' },
-      { header: 'الوحدة', key: 'unit' },
-      { header: 'الجهة', key: 'party' },
-      { header: 'الفاتورة', key: 'docNo' },
-      { header: 'الرصيد بعدها', key: 'after', align: 'right' },
-    ]
-    if (rets.length) {
-      sections.push({ type: 'heading', text: 'المرتجع' })
-      sections.push({ type: 'table', columns: moveColumns, rows: rets.map(toRow) })
-    }
-    if (issues.length) {
-      sections.push({ type: 'heading', text: 'صرف الصيانة' })
-      sections.push({
-        type: 'table',
-        columns: issueColumns,
-        rows: issues.map((r) => ({
-          product: r.productName || '',
-          qty: Number(r.qty) || 0,
-          unit: r.unit || '',
-          party: r.party || '',
-          docNo: r.docNo || '',
-          after: Number(r.after) || 0,
-        })),
-      })
-    }
-
-    if (counts.length) {
-      sections.push({ type: 'heading', text: 'الجرد' })
-      sections.push({
-        type: 'table',
-        columns: [
-          { header: 'المنتج', key: 'product' },
-          { header: 'الجرد الفعلي', key: 'qty', align: 'right' },
-          { header: 'الرصيد قبل الجرد', key: 'before', align: 'right' },
-          { header: 'الوقت', key: 'time' },
-        ],
-        rows: counts.map((r) => ({
-          product: r.productName || '',
-          qty: Number(r.qty) || 0,
-          before: Number(r.before) || 0,
-          time: fmtTime(r.at || r.createdAt),
-        })),
-      })
-    }
-
-    sections.push({ type: 'heading', text: 'الرصيد الحالي لكل منتج' })
-    sections.push({
-      type: 'table',
-      columns: [
-        { header: 'المنتج', key: 'name' },
-        { header: 'الكود', key: 'sku' },
-        { header: 'الرصيد', key: 'qty', align: 'right' },
-        { header: 'الوحدة', key: 'unit' },
-        { header: 'حد التنبيه', key: 'minQty', align: 'right' },
-      ],
-      rows: prods.map((p) => ({
-        name: p.name || '',
-        sku: p.sku || '',
-        qty: Number(p.qty) || 0,
-        unit: p.unit || '',
-        minQty: Number(p.minQty) || 0,
-      })),
-    })
-
-    const file = await withTimeout(
-      docs.pdf({ dir: 'rtl', title: `الجرد اليومي ${day}`, pages: [{ sections }] }),
-      SERVER_PDF_TIMEOUT_MS,
-      'PDF server timeout',
-    )
-    if (save) {
-      await withTimeout(download.saveFile(file, `جرد-${day}.pdf`), SERVER_PDF_TIMEOUT_MS, 'Download timeout')
-    }
-    return file
-  }
-
   async function onDailyPdf() {
     setBusy('pdf')
     try {
-      await buildDayPdf(pdfDay)
-      toast('تم تنزيل تقرير PDF بنجاح')
-    } catch {
-      try {
-        const [rows, prods] = await Promise.all([
-          db.selectAll('movements', { day: pdfDay }),
-          db.selectAll('products', {}, { max: 5000 }),
-        ])
-        await uploadAndSaveReport(pdfDay, rows, prods)
-        toast('تم إرسال التقرير إلى التنزيل / المتصفح')
-      } catch (err) {
-        toast([err?.code, err?.message || err?.say].filter(Boolean).join(' — ') || 'تعذّر إنشاء التقرير', 'error')
-      }
+      const [rows, prods] = await Promise.all([
+        db.selectAll('movements', { day: pdfDay }),
+        db.selectAll('products', {}, { max: 5000 }),
+      ])
+      const html = buildArabicReportHtml(pdfDay, rows, prods)
+      await openReportInBrowserOrView(html)
+      toast('تم فتح التقرير — اختر حفظ كـ PDF من المتصفح أو الطباعة')
+    } catch (err) {
+      toast(err?.message || 'تعذّر فتح التقرير', 'error')
     } finally {
       setBusy('')
     }
