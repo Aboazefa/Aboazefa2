@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  FileText, FileSpreadsheet, Mail, Clock, CheckCircle2, Loader2, Send, AlertTriangle, Printer, X,
+  FileText, FileSpreadsheet, Mail, Clock, CheckCircle2, Loader2, Send, AlertTriangle, X, Download,
 } from 'lucide-react'
 import Chart from '../components/Chart'
 import { db } from '../lib/db'
@@ -10,6 +10,7 @@ import { download } from '../lib/download'
 import { schedule } from '../lib/schedule'
 import { email } from '../lib/email'
 import { auth } from '../lib/auth'
+import { createPdfBlobFromElement } from '../lib/pdfReport'
 import { toast } from '../components/Toast'
 import {
   MOVE_TYPES, fmtDate, fmtNum, fmtTime, monthStartStr, todayStr,
@@ -29,7 +30,9 @@ export default function Reports() {
   const [top, setTop] = useState([])
   const [pdfDay, setPdfDay] = useState(todayStr())
   const [busy, setBusy] = useState('')
+  const [savingPdf, setSavingPdf] = useState(false)
   const [reportModal, setReportModal] = useState(null)
+  const reportRef = useRef(null)
 
   const [settings, setSettings] = useState(null)
   const [addr, setAddr] = useState('')
@@ -115,6 +118,45 @@ export default function Reports() {
       toast(err?.message || 'تعذّر تجهيز التقرير', 'error')
     } finally {
       setBusy('')
+    }
+  }
+
+  async function handleDownloadPdf() {
+    if (!reportRef.current || !reportModal || savingPdf) return
+    setSavingPdf(true)
+    const fileName = `جرد-${reportModal.day}.pdf`
+    try {
+      const pdfBlob = await createPdfBlobFromElement(reportRef.current)
+
+      if (typeof navigator !== 'undefined' && navigator.share && navigator.canShare) {
+        const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' })
+        if (navigator.canShare({ files: [pdfFile] })) {
+          await navigator.share({ files: [pdfFile], title: fileName })
+          return
+        }
+      }
+
+      if (download?.saveFile) {
+        await download.saveFile(pdfBlob, fileName)
+        toast('تم تجهيز ملف PDF')
+        return
+      }
+
+      const url = URL.createObjectURL(pdfBlob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = fileName
+      a.rel = 'noopener'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 10000)
+      toast('تم طلب تنزيل ملف PDF')
+    } catch (err) {
+      if (err?.name === 'AbortError') return
+      toast(err?.message || 'تعذّر إنشاء ملف PDF', 'error')
+    } finally {
+      setSavingPdf(false)
     }
   }
 
@@ -475,18 +517,19 @@ export default function Reports() {
       {reportModal ? (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3">
           <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-xl">
-            <div className="px-4 py-3 border-b border-primary/15 flex items-center justify-between gap-2">
+            <div className="px-4 py-3 border-b border-primary/15 flex items-center justify-between gap-2 flex-wrap">
               <h2 className="font-display font-bold text-primary text-[15px]">
                 الجرد اليومي — {fmtDate(reportModal.day + 'T00:00:00')}
               </h2>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={handleDownloadPdf}
+                  disabled={savingPdf}
                   className="btn btn-primary !py-1.5 !px-3 text-[12px]"
                 >
-                  <Printer size={14} />
-                  طباعة / حفظ PDF
+                  {savingPdf ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                  تنزيل PDF
                 </button>
                 <button
                   type="button"
@@ -499,7 +542,13 @@ export default function Reports() {
               </div>
             </div>
 
-            <div className="p-4 overflow-y-auto text-primary">
+            <div ref={reportRef} className="p-4 overflow-y-auto text-primary bg-white">
+              <div className="mb-3 pb-2 border-b border-primary/10">
+                <h2 className="font-display font-bold text-primary text-[16px]">
+                  الجرد اليومي — {fmtDate(reportModal.day + 'T00:00:00')}
+                </h2>
+              </div>
+
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[12px]">
                 <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/10">
                   إجمالي الوارد: <b className="num">{fmtNum(reportModal.sumIn)}</b>
@@ -562,4 +611,3 @@ export default function Reports() {
     </div>
   )
 }
-              
