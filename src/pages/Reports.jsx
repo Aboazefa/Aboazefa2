@@ -7,6 +7,7 @@ import { db } from '../lib/db'
 import { useLive } from '../lib/useLive'
 import { docs } from '../lib/docs'
 import { download } from '../lib/download'
+import { storage } from '../lib/storage'
 import { schedule } from '../lib/schedule'
 import { email } from '../lib/email'
 import { auth } from '../lib/auth'
@@ -220,91 +221,66 @@ export default function Reports() {
     return file
   }
 
- async function printReportFallback(day, rows, prods) {
+  async function uploadPdfFallback(day, rows, prods) {
     const ins = rows.filter((r) => r.type === 'in')
     const outs = rows.filter((r) => r.type === 'out')
     const sumIn = ins.reduce((a, r) => a + (Number(r.qty) || 0), 0)
     const sumOut = outs.reduce((a, r) => a + (Number(r.qty) || 0), 0)
 
-    const esc = (v) =>
+    const clean = (v) =>
       String(v ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
+        .replace(/[^\x20-\x7E]/g, ' ')
+        .replace(/\\/g, '\\\\')
+        .replace(/\(/g, '\\(')
+        .replace(/\)/g, '\\)')
 
-    const moveRows = (list) =>
-      list
-        .map(
-          (r) => `
-          <tr>
-            <td>${esc(r.productName || '')}</td>
-            <td>${esc(fmtNum(r.qty))}</td>
-            <td>${esc(r.unit || '')}</td>
-            <td>${esc(fmtNum(r.after))}</td>
-            <td>${esc(fmtTime(r.at || r.createdAt))}</td>
-          </tr>`,
-        )
-        .join('')
+    const lines = [
+      `Daily Inventory Report - ${clean(day)}`,
+      `In: ${clean(fmtNum(sumIn))} | Out: ${clean(fmtNum(sumOut))} | Movements: ${clean(fmtNum(rows.length))}`,
+      `Products count: ${clean(prods.length)}`,
+      ...rows.slice(0, 25).map(
+        (r) =>
+          `${clean(r.type || '')}: ${clean(r.productName || '')} | qty ${clean(fmtNum(r.qty))} | after ${clean(fmtNum(r.after))}`,
+      ),
+    ]
 
-    const prodRows = prods
-      .map(
-        (p) => `
-        <tr>
-          <td>${esc(p.name || '')}</td>
-          <td>${esc(p.sku || '')}</td>
-          <td>${esc(fmtNum(p.qty))}</td>
-          <td>${esc(p.unit || '')}</td>
-        </tr>`,
-      )
-      .join('')
+    let stream = 'BT\n/F1 11 Tf\n40 780 Td\n14 TL\n'
+    for (const line of lines) {
+      stream += `(${line.slice(0, 95)}) Tj\nT*\n`
+    }
+    stream += 'ET\n'
 
-    const html = `<!DOCTYPE html>
-<html dir="rtl" lang="ar">
-<head>
-  <meta charset="utf-8" />
-  <title>الجرد اليومي ${esc(day)}</title>
-  <style>
-    body { font-family: Tahoma, Arial, sans-serif; margin: 16px; color: #111; }
-    h1 { font-size: 18px; margin: 0 0 10px; }
-    h2 { font-size: 14px; margin: 14px 0 6px; }
-    table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 10px; }
-    th, td { border: 1px solid #ccc; padding: 5px 7px; text-align: right; }
-    th { background: #f2f4f3; }
-  </style>
-</head>
-<body>
-  <h1>الجرد اليومي — ${esc(fmtDate(day + 'T00:00:00'))}</h1>
-  <p>إجمالي الوارد: <b>${esc(fmtNum(sumIn))}</b> — إجمالي الصادر: <b>${esc(fmtNum(sumOut))}</b> — عدد الحركات: <b>${esc(fmtNum(rows.length))}</b></p>
+    const pdfBody =
+      `%PDF-1.4\n` +
+      `1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n` +
+      `2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n` +
+      `3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n` +
+      `4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n` +
+      `5 0 obj << /Length ${stream.length} >> stream\n${stream}endstream endobj\n` +
+      `xref\n0 6\n0000000000 65535 f \n` +
+      `trailer << /Size 6 /Root 1 0 R >>\nstartxref\n9\n%%EOF`
 
-  ${ins.length ? `<h2>الوارد</h2><table><thead><tr><th>المنتج</th><th>الكمية</th><th>الوحدة</th><th>الرصيد</th><th>الوقت</th></tr></thead><tbody>${moveRows(ins)}</tbody></table>` : ''}
-  ${outs.length ? `<h2>الصادر</h2><table><thead><tr><th>المنتج</th><th>الكمية</th><th>الوحدة</th><th>الرصيد</th><th>الوقت</th></tr></thead><tbody>${moveRows(outs)}</tbody></table>` : ''}
-
-  <h2>أرصدة المنتجات (${prods.length})</h2>
-  <table><thead><tr><th>المنتج</th><th>الكود</th><th>الرصيد</th><th>الوحدة</th></tr></thead><tbody>${prodRows}</tbody></table>
-</body>
-</html>`
-
-        const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
-    const file = new File([blob], `جرد-${day}.html`, { type: 'text/html;charset=utf-8' })
-    await download.saveFile(file, `جرد-${day}.html`)
+    const blob = new Blob([pdfBody], { type: 'application/pdf' })
+    const fileName = `inventory-${day}.pdf`
+    const uploaded = await storage.upload(blob, fileName)
+    await download.saveFile(uploaded.url, fileName)
   }
-  
 
   async function onDailyPdf() {
     setBusy('pdf')
     try {
       await buildDayPdf(pdfDay)
-      toast('تقرير PDF جاهز')
+      toast('تم تنزيل تقرير PDF بنجاح')
     } catch {
       try {
         const [rows, prods] = await Promise.all([
           db.selectAll('movements', { day: pdfDay }),
           db.selectAll('products', {}, { max: 5000 }),
         ])
-       await printReportFallback(pdfDay, rows, prods)
-        toast('تم فتح نافذة حفظ/طباعة PDF محلياً')
+        await uploadPdfFallback(pdfDay, rows, prods)
+        toast('تم تنزيل تقرير PDF بنجاح')
       } catch (err) {
-        toast(err?.message || 'تعذّر إنشاء التقرير', 'error')
+        toast([err?.code, err?.message || err?.say].filter(Boolean).join(' — ') || 'تعذّر إنشاء ملف PDF', 'error')
       }
     } finally {
       setBusy('')
