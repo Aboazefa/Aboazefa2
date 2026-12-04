@@ -220,7 +220,7 @@ export default function Reports() {
     return file
   }
 
-  function printReportFallback(day, rows, prods) {
+ async function printReportFallback(day, rows, prods) {
     const ins = rows.filter((r) => r.type === 'in')
     const outs = rows.filter((r) => r.type === 'out')
     const sumIn = ins.reduce((a, r) => a + (Number(r.qty) || 0), 0)
