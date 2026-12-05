@@ -12,6 +12,48 @@ import { fmtNum, generateBarcode, unitOf } from '../utils'
 
 const COPIES = [1, 6, 12, 24, 48]
 
+function openPrintPopupFallback(element, title) {
+  if (!element || typeof window === 'undefined') return false
+  const win = window.open('', '_blank', 'width=820,height=980')
+  if (!win) return false
+
+  const safeTitle = String(title || 'ملصقات الباركود').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  win.document.open()
+  win.document.write(`<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <title>${safeTitle}</title>
+  <style>
+    @page { size: A4; margin: 6mm; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 8px;
+      background: #ffffff;
+      font-family: 'Tajawal', 'IBM Plex Sans Arabic', sans-serif;
+    }
+    @media print {
+      body { padding: 0; }
+    }
+  </style>
+</head>
+<body>
+  ${element.outerHTML}
+  <script>
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        window.focus();
+        window.print();
+      }, 250);
+    });
+  </script>
+</body>
+</html>`)
+  win.document.close()
+  return true
+}
+
 export default function LabelModal({ open, product, onClose }) {
   const sheetRef = useRef(null)
   const [code, setCode] = useState('')
@@ -67,9 +109,29 @@ export default function LabelModal({ open, product, onClose }) {
     if (!sheetRef.current) return
     setBusy('print')
     try {
-      print.printElement(sheetRef.current, { title: `ملصقات ${name}`, size: 'A4', margin: '6mm' })
-    } catch (e) {
-      toast(e?.say || 'تعذّرت الطباعة', 'error')
+      if (typeof print?.printElement === 'function') {
+        await print.printElement(sheetRef.current, { title: `ملصقات ${name}`, size: 'A4', margin: '6mm' })
+        return
+      }
+      const opened = openPrintPopupFallback(sheetRef.current, `ملصقات ${name}`)
+      if (opened) {
+        toast('تم فتح نافذة الطباعة')
+      } else {
+        window.print?.()
+        toast('تم إرسال أمر الطباعة')
+      }
+    } catch {
+      const opened = openPrintPopupFallback(sheetRef.current, `ملصقات ${name}`)
+      if (opened) {
+        toast('تم فتح نافذة الطباعة')
+      } else {
+        try {
+          window.print?.()
+          toast('تم إرسال أمر الطباعة')
+        } catch (err) {
+          toast(err?.say || err?.message || 'تعذّرت الطباعة', 'error')
+        }
+      }
     } finally {
       setBusy('')
     }
@@ -78,17 +140,25 @@ export default function LabelModal({ open, product, onClose }) {
   async function doPdf() {
     if (!sheetRef.current) return
     setBusy('pdf')
+    const fileName = `ملصقات-${name}.pdf`
     try {
-      const file = await docs.pdfFromElement(sheetRef.current, {
-        filename: `ملصقات-${name}.pdf`,
-        title: `ملصقات ${name}`,
-        size: 'A4',
-        margin: '6mm',
-      })
-      await download.saveFile(file, `ملصقات-${name}.pdf`)
-      toast('ملف الملصقات جاهز')
+      if (typeof docs?.pdfFromElement === 'function') {
+        const file = await docs.pdfFromElement(sheetRef.current, {
+          filename: fileName,
+          title: `ملصقات ${name}`,
+          size: 'A4',
+          margin: '6mm',
+        })
+        if (typeof download?.saveFile === 'function') {
+          await download.saveFile(file, fileName)
+        }
+        toast('ملف الملصقات جاهز')
+        return
+      }
+      openPrintPopupFallback(sheetRef.current, `ملصقات ${name}`)
+      toast('يمكنك حفظ الملصقات كـ PDF من نافذة الطباعة')
     } catch (e) {
-      toast(e?.say || 'تعذّر إنشاء الملف', 'error')
+      toast(e?.say || e?.message || 'تعذّر إنشاء الملف', 'error')
     } finally {
       setBusy('')
     }
@@ -104,11 +174,11 @@ export default function LabelModal({ open, product, onClose }) {
       footer={
         code ? (
           <div className="flex gap-2">
-            <button className="btn btn-ghost flex-1" onClick={doPdf} disabled={Boolean(busy)}>
+            <button type="button" className="btn btn-ghost flex-1" onClick={doPdf} disabled={Boolean(busy)}>
               <Download size={16} /> {busy === 'pdf' ? 'جارٍ التحضير…' : 'تنزيل PDF'}
             </button>
-            <button className="btn btn-primary flex-1" onClick={doPrint} disabled={Boolean(busy)}>
-              <Printer size={16} /> طباعة
+            <button type="button" className="btn btn-primary flex-1" onClick={doPrint} disabled={Boolean(busy)}>
+              <Printer size={16} /> {busy === 'print' ? 'جارٍ الطباعة…' : 'طباعة'}
             </button>
           </div>
         ) : null
@@ -129,10 +199,10 @@ export default function LabelModal({ open, product, onClose }) {
               </div>
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
-              <button className="btn btn-primary" onClick={generate}>
+              <button type="button" className="btn btn-primary" onClick={generate}>
                 <Wand2 size={16} /> توليد باركود
               </button>
-              <button className="btn btn-ghost" onClick={() => setScanOpen(true)}>
+              <button type="button" className="btn btn-ghost" onClick={() => setScanOpen(true)}>
                 <ScanLine size={16} /> مسح باركود موجود
               </button>
             </div>
@@ -145,10 +215,18 @@ export default function LabelModal({ open, product, onClose }) {
                 <p className="num text-[14px] font-bold text-primary truncate" dir="ltr">{code}</p>
               </div>
               <div className="flex gap-1.5 shrink-0">
-                <button className="btn btn-ghost !min-h-0 !py-1.5 !px-3 !text-[12px]" onClick={() => { setDraft(code); setEditing(true) }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost !min-h-0 !py-1.5 !px-3 !text-[12px]"
+                  onClick={() => { setDraft(code); setEditing(true) }}
+                >
                   <Pencil size={13} /> تعديل
                 </button>
-                <button className="btn btn-ghost !min-h-0 !py-1.5 !px-3 !text-[12px]" onClick={generate}>
+                <button
+                  type="button"
+                  className="btn btn-ghost !min-h-0 !py-1.5 !px-3 !text-[12px]"
+                  onClick={generate}
+                >
                   <Wand2 size={13} /> جديد
                 </button>
               </div>
@@ -164,7 +242,7 @@ export default function LabelModal({ open, product, onClose }) {
                   onKeyDown={(e) => { if (e.key === 'Enter') saveDraft() }}
                   placeholder="اكتب الباركود"
                 />
-                <button className="btn btn-primary !px-4" onClick={saveDraft}>حفظ</button>
+                <button type="button" className="btn btn-primary !px-4" onClick={saveDraft}>حفظ</button>
               </div>
             ) : null}
 
@@ -177,6 +255,7 @@ export default function LabelModal({ open, product, onClose }) {
                 {COPIES.map((n) => (
                   <button
                     key={n}
+                    type="button"
                     onClick={() => setCopies(n)}
                     className={`rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold border transition num ${
                       copies === n ? 'bg-primary text-white border-transparent' : 'bg-white text-primary/60 border-primary/12'
