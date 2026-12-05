@@ -125,26 +125,8 @@ export default function Reports() {
     if (!reportRef.current || !reportModal || savingPdf) return
     setSavingPdf(true)
     const fileName = `جرد-${reportModal.day}.pdf`
-    let url = ''
     try {
       const pdfBlob = await createPdfBlobFromElement(reportRef.current)
-
-      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-        const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' })
-        try {
-          if (!navigator.canShare || navigator.canShare({ files: [pdfFile] })) {
-            await navigator.share({
-              files: [pdfFile],
-              title: fileName,
-              text: fileName,
-            })
-            toast('تم فتح خيارات الحفظ والمشاركة')
-            return
-          }
-        } catch (shareErr) {
-          if (shareErr?.name === 'AbortError') return
-        }
-      }
 
       const dataUrl = await new Promise((resolve, reject) => {
         const reader = new FileReader()
@@ -153,18 +135,17 @@ export default function Reports() {
         reader.readAsDataURL(pdfBlob)
       })
 
-      const a = document.createElement('a')
-      a.href = dataUrl
-      a.download = fileName
-      a.rel = 'noopener'
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
+      if (dataUrl.startsWith('data:application/pdf')) {
+        const opened = window.open(dataUrl, '_blank', 'noopener,noreferrer')
+        if (opened) {
+          toast('تم فتح ملف PDF — احفظه من القائمة أو المشاركة')
+          return
+        }
+      }
 
-      toast('تم إرسال أمر تنزيل PDF — إن لم يظهر في التنزيلات فالمتصفح الداخلي يمنع حفظ الملفات')
+      window.print()
+      toast('اختر «حفظ كـ PDF» لحفظ التقرير على الهاتف')
     } catch (err) {
-      if (url) URL.revokeObjectURL(url)
-      if (err?.name === 'AbortError') return
       toast(err?.message || String(err) || 'تعذّر إنشاء ملف PDF', 'error')
     } finally {
       setSavingPdf(false)
