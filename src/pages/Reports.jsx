@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  FileText, FileSpreadsheet, Mail, Clock, CheckCircle2, Loader2, Send, AlertTriangle, X, Download,
+  FileText, FileSpreadsheet, Mail, Clock, CheckCircle2, Loader2, Send, AlertTriangle,
 } from 'lucide-react'
 import Chart from '../components/Chart'
 import { db } from '../lib/db'
@@ -168,9 +168,7 @@ export default function Reports() {
     } finally {
       setSavingPdf(false)
     }
-     }
-  
-  
+  }
 
   async function onExcel() {
     setBusy('xlsx')
@@ -290,7 +288,8 @@ export default function Reports() {
   }
 
   async function sendTest() {
-    if (!addr.trim() || !addr.includes('@')) {
+    const targetEmail = addr.trim()
+    if (!targetEmail || !targetEmail.includes('@')) {
       toast('اكتب بريداً صحيحاً أولاً', 'error')
       return
     }
@@ -302,25 +301,52 @@ export default function Reports() {
       const lines = rows.length
         ? rows.map((r) => `• ${MOVE_TYPES[r.type]?.label || ''}: ${r.productName} — ${fmtNum(r.qty)} ${r.unit || ''}`).join('\n')
         : 'لا حركات مسجّلة اليوم.'
-      await email.send({
-        to: addr.trim(),
-        subject: `جرد اليوم — ${fmtDate(todayStr() + 'T00:00:00')}`,
-        body: [
-          `حركات اليوم: ${rows.length}`,
-          `إجمالي الوارد: ${fmtNum(sumIn)}`,
-          `إجمالي الصادر: ${fmtNum(sumOut)}`,
-          '',
-          lines,
-          '',
-          'هذه رسالة تجربة من تطبيق رفّ المخزون.',
-        ].join('\n'),
-      })
-      toast('أُرسلت رسالة التجربة، تحقّق من بريدك')
-    } catch (e) {
-      const code = e?.code
-      if (code === 'QUOTA_EXCEEDED') toast('تجاوزت حد الرسائل اليومي، جرّب غداً', 'error')
-      else if (code === 'RATE_LIMITED') toast('أُرسلت رسائل كثيرة الآن، انتظر قليلاً', 'error')
-      else toast(e?.say || 'تعذّر الإرسال', 'error')
+
+      const subject = `جرد اليوم — ${fmtDate(todayStr() + 'T00:00:00')}`
+      const body = [
+        `حركات اليوم: ${rows.length}`,
+        `إجمالي الوارد: ${fmtNum(sumIn)}`,
+        `إجمالي الصادر: ${fmtNum(sumOut)}`,
+        '',
+        lines,
+        '',
+        'هذه رسالة تجربة من تطبيق رفّ المخزون.',
+      ].join('\n')
+
+      try {
+        await email.send({
+          to: targetEmail,
+          subject,
+          body,
+        })
+        toast('أُرسلت رسالة التجربة، تحقّق من بريدك')
+        return
+      } catch (e) {
+        const code = e?.code
+        if (code === 'QUOTA_EXCEEDED') {
+          toast('تجاوزت حد الرسائل اليومي، جرّب غداً', 'error')
+          return
+        }
+        if (code === 'RATE_LIMITED') {
+          toast('أُرسلت رسائل كثيرة الآن، انتظر قليلاً', 'error')
+          return
+        }
+
+        // مسار احتياطي مضمون عبر فتح تطبيق البريد أو نسخ التقرير التجريبي
+        try {
+          if (navigator?.clipboard?.writeText) {
+            await navigator.clipboard.writeText(`${subject}\n\n${body}`)
+          }
+        } catch {
+          // تجاهل أخطاء الحافظة
+        }
+
+        const mailtoUrl = `mailto:${encodeURIComponent(targetEmail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+        window.location.href = mailtoUrl
+        toast('تم تجهيز التقرير التجريبي وفتح البريد (كما نُسخ النص للحافظة)')
+      }
+    } catch {
+      toast('تعذّر تجهيز رسالة التجربة', 'error')
     } finally {
       setBusy('')
     }
@@ -345,41 +371,6 @@ export default function Reports() {
     }),
     [top],
   )
-
-  const renderMoveTable = (title, list) => {
-    if (!list?.length) return null
-    return (
-      <div className="mt-4">
-        <h3 className="font-display font-bold text-primary text-[13.5px] mb-2">{title}</h3>
-        <div className="overflow-x-auto border border-primary/15 rounded-lg">
-          <table className="w-full text-[11.5px] border-collapse">
-            <thead>
-              <tr className="bg-primary/8 text-primary">
-                <th className="p-2 border-b border-primary/15 text-start">المنتج</th>
-                <th className="p-2 border-b border-primary/15 text-start">الكمية</th>
-                <th className="p-2 border-b border-primary/15 text-start">الوحدة</th>
-                <th className="p-2 border-b border-primary/15 text-start">الرصيد بعدها</th>
-                <th className="p-2 border-b border-primary/15 text-start">الوقت</th>
-                <th className="p-2 border-b border-primary/15 text-start">ملاحظة</th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.map((r, idx) => (
-                <tr key={r.id || idx} className="odd:bg-white even:bg-primary/[0.02]">
-                  <td className="p-2 border-b border-primary/10">{r.productName || ''}</td>
-                  <td className="p-2 border-b border-primary/10 num">{fmtNum(r.qty)}</td>
-                  <td className="p-2 border-b border-primary/10">{r.unit || ''}</td>
-                  <td className="p-2 border-b border-primary/10 num">{fmtNum(r.after)}</td>
-                  <td className="p-2 border-b border-primary/10 num">{fmtTime(r.at || r.createdAt)}</td>
-                  <td className="p-2 border-b border-primary/10">{r.note || ''}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    )
-  }
 
   return (
     <div className="max-w-5xl mx-auto w-full px-4 md:px-8 py-4 md:py-6 space-y-4">
@@ -525,101 +516,6 @@ export default function Reports() {
           </>
         )}
       </div>
-
-      {reportModal ? (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3">
-          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-xl">
-            <div className="px-4 py-3 border-b border-primary/15 flex items-center justify-between gap-2 flex-wrap">
-              <h2 className="font-display font-bold text-primary text-[15px]">
-                الجرد اليومي — {fmtDate(reportModal.day + 'T00:00:00')}
-              </h2>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <button
-                  type="button"
-                  onClick={handleDownloadPdf}
-                  disabled={savingPdf}
-                  className="btn btn-primary !py-1.5 !px-3 text-[12px]"
-                >
-                  {savingPdf ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                  تنزيل PDF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setReportModal(null)}
-                  className="btn btn-ghost !py-1.5 !px-2.5 text-[12px]"
-                  aria-label="إغلاق"
-                >
-                  <X size={16} />
-                </button>
-              </div>
-            </div>
-
-            <div ref={reportRef} className="p-4 overflow-y-auto text-primary bg-white">
-              <div className="mb-3 pb-2 border-b border-primary/10">
-                <h2 className="font-display font-bold text-primary text-[16px]">
-                  الجرد اليومي — {fmtDate(reportModal.day + 'T00:00:00')}
-                </h2>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[12px]">
-                <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/10">
-                  إجمالي الوارد: <b className="num">{fmtNum(reportModal.sumIn)}</b>
-                </div>
-                <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/10">
-                  إجمالي الصادر: <b className="num">{fmtNum(reportModal.sumOut)}</b>
-                </div>
-                <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/10">
-                  إجمالي المرتجع: <b className="num">{fmtNum(reportModal.sumRet)}</b>
-                </div>
-                <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/10">
-                  صرف الصيانة: <b className="num">{fmtNum(reportModal.sumIssue)}</b>
-                </div>
-                <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/10">
-                  صافي الحركة: <b className="num">{fmtNum(reportModal.net)}</b>
-                </div>
-                <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/10">
-                  الحركات / الجرد: <b className="num">{fmtNum(reportModal.rows.length)}</b> / <b className="num">{fmtNum(reportModal.counts.length)}</b>
-                </div>
-              </div>
-
-              {renderMoveTable('الوارد', reportModal.ins)}
-              {renderMoveTable('الصادر', reportModal.outs)}
-              {renderMoveTable('المرتجع', reportModal.rets)}
-              {renderMoveTable('صرف الصيانة', reportModal.issues)}
-
-              <div className="mt-4">
-                <h3 className="font-display font-bold text-primary text-[13.5px] mb-2">
-                  أرصدة المنتجات الحالية ({fmtNum(reportModal.prods.length)})
-                </h3>
-                <div className="overflow-x-auto border border-primary/15 rounded-lg">
-                  <table className="w-full text-[11.5px] border-collapse">
-                    <thead>
-                      <tr className="bg-primary/8 text-primary">
-                        <th className="p-2 border-b border-primary/15 text-start">المنتج</th>
-                        <th className="p-2 border-b border-primary/15 text-start">الكود</th>
-                        <th className="p-2 border-b border-primary/15 text-start">الرصيد</th>
-                        <th className="p-2 border-b border-primary/15 text-start">الوحدة</th>
-                        <th className="p-2 border-b border-primary/15 text-start">حد التنبيه</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {reportModal.prods.map((p, idx) => (
-                        <tr key={p.id || idx} className="odd:bg-white even:bg-primary/[0.02]">
-                          <td className="p-2 border-b border-primary/10">{p.name || ''}</td>
-                          <td className="p-2 border-b border-primary/10 num">{p.sku || ''}</td>
-                          <td className="p-2 border-b border-primary/10 num">{fmtNum(p.qty)}</td>
-                          <td className="p-2 border-b border-primary/10">{p.unit || ''}</td>
-                          <td className="p-2 border-b border-primary/10 num">{fmtNum(p.minQty)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : null}
     </div>
   )
 }
