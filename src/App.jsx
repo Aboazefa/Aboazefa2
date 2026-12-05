@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { HashRouter, Routes, Route, NavLink, useLocation } from 'react-router-dom'
 import {
-  Boxes, ArrowLeftRight, FileBarChart, FileText, Wrench, Settings, Sun, Moon, Monitor, RotateCcw, X, Mail, Download, Copy, Check,
+  Boxes, ArrowLeftRight, FileBarChart, FileText, Wrench, Settings, Sun, Moon, Monitor, RotateCcw, X, Mail, Download, Copy, Check, Upload,
 } from 'lucide-react'
 import Products from './pages/Products'
 import Movements from './pages/Movements'
@@ -39,6 +39,16 @@ const IDB_NAME = 'raf_inventory_local_db_v1'
 const IDB_STORE = 'records'
 const LS_FALLBACK_PREFIX = 'raf_ls_v1_'
 
+function notifySuccess(msg) {
+  if (typeof toast === 'function') toast(msg, 'success')
+  else if (toast?.success) toast.success(msg)
+}
+
+function notifyError(msg) {
+  if (typeof toast === 'function') toast(msg, 'error')
+  else if (toast?.error) toast.error(msg)
+}
+
 function readFromLocalStorageCollection(collection) {
   try {
     if (typeof localStorage === 'undefined') return null
@@ -48,6 +58,15 @@ function readFromLocalStorageCollection(collection) {
     return Array.isArray(parsed) ? parsed : null
   } catch {
     return null
+  }
+}
+
+function writeToLocalStorageCollection(collection, rows) {
+  try {
+    if (typeof localStorage === 'undefined') return
+    localStorage.setItem(`${LS_FALLBACK_PREFIX}local:${collection}`, JSON.stringify(Array.isArray(rows) ? rows : []))
+  } catch {
+    // تجاهل أخطاء التخزين
   }
 }
 
@@ -91,6 +110,51 @@ function readAllFromIndexedDb() {
   })
 }
 
+function writeCollectionsToIndexedDb(collectionsMap) {
+  return new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === 'undefined') return resolve(false)
+      const req = indexedDB.open(IDB_NAME)
+      req.onupgradeneeded = () => {
+        const dbConn = req.result
+        if (!dbConn.objectStoreNames.contains(IDB_STORE)) {
+          dbConn.createObjectStore(IDB_STORE, { keyPath: 'storageKey' })
+        }
+      }
+      req.onsuccess = () => {
+        const dbConn = req.result
+        if (!dbConn.objectStoreNames.contains(IDB_STORE)) {
+          dbConn.close()
+          return resolve(false)
+        }
+        const tx = dbConn.transaction(IDB_STORE, 'readwrite')
+        const store = tx.objectStore(IDB_STORE)
+        const entries = Object.entries(collectionsMap || {})
+        for (const [col, rows] of entries) {
+          const safeRows = Array.isArray(rows) ? rows : []
+          store.put({
+            storageKey: `local:${col}`,
+            rows: safeRows,
+            updatedAt: new Date().toISOString(),
+          })
+          writeToLocalStorageCollection(col, safeRows)
+        }
+        tx.oncomplete = () => {
+          dbConn.close()
+          resolve(true)
+        }
+        tx.onerror = () => {
+          dbConn.close()
+          resolve(false)
+        }
+      }
+      req.onerror = () => resolve(false)
+    } catch {
+      resolve(false)
+    }
+  })
+}
+
 async function exportLocalBackupPayload() {
   const idbMap = await readAllFromIndexedDb()
   const collections = {}
@@ -109,6 +173,24 @@ async function exportLocalBackupPayload() {
     version: 1,
     exportedAt: new Date().toISOString(),
     collections,
+  }
+}
+
+async function saveBackupViaCapacitorIfAvailable(jsonText, fileName) {
+  try {
+    const cap = window?.Capacitor
+    const Filesystem = cap?.Plugins?.Filesystem
+    if (!cap || !cap.isNativePlatform?.() || !Filesystem?.writeFile) return false
+
+    const base64Data = btoa(unescape(encodeURIComponent(jsonText)))
+    await Filesystem.writeFile({
+      path: fileName,
+      data: base64Data,
+      directory: 'DOCUMENTS',
+    })
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -172,6 +254,7 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
   const [backupEmail, setBackupEmail] = useState(() => getSavedBackupEmail())
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
+  const restoreInputRef = useRef(null)
 
   if (!open) return null
 
@@ -196,7 +279,8 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
     return { payload, jsonText, fileName, summaryText: summaryLines.join('\n') }
   }
 
-  function downloadJsonFile(jsonText, fileName) {
+  async function downloadJsonFile(jsonText, fileName) {
+    await saveBackupViaCapacitorIfAvailable(jsonText, fileName)
     const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -205,17 +289,17 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
     document.body.appendChild(a)
     a.click()
     a.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    setTimeout(() => URL.revokeObjectURL(url), 1200)
   }
 
   async function handleDownloadJson() {
     setBusy(true)
     try {
       const { jsonText, fileName } = await buildBackupPayload()
-      downloadJsonFile(jsonText, fileName)
-      toast?.success ? toast.success(`تم تنزيل ${fileName}`) : null
+      await downloadJsonFile(jsonText, fileName)
+      notifySuccess(`تم إنشاء وتصدير النسخة الاحتياطية: ${fileName}`)
     } catch {
-      toast?.error ? toast.error('تعذر تصدير النسخة الاحتياطية') : null
+      notifyError('تعذّر تصدير النسخة الاحتياطية')
     } finally {
       setBusy(false)
     }
@@ -236,7 +320,10 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
         ta.remove()
       }
       setCopied(true)
+      notifySuccess('تم نسخ بيانات النسخة الاحتياطية')
       setTimeout(() => setCopied(false), 2000)
+    } catch {
+      notifyError('تعذّر نسخ النسخة الاحتياطية')
     } finally {
       setBusy(false)
     }
@@ -246,7 +333,7 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
     setBusy(true)
     try {
       const { jsonText, fileName, summaryText, payload } = await buildBackupPayload()
-      downloadJsonFile(jsonText, fileName)
+      await downloadJsonFile(jsonText, fileName)
 
       const subject = encodeURIComponent(`نسخة احتياطية JSON - رفّ المخزون (${payload.exportedAt.slice(0, 10)})`)
       const bodyRaw = [
@@ -262,8 +349,44 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
       const toParam = encodeURIComponent((backupEmail || '').trim())
       const mailtoUrl = `mailto:${toParam}?subject=${subject}&body=${encodeURIComponent(bodyRaw)}`
       window.location.href = mailtoUrl
+      notifySuccess(`تم تجهيز النسخة (${fileName}) وفتح البريد`)
     } catch {
-      toast?.error ? toast.error('تعذر تجهيز النسخة الاحتياطية للبريد') : null
+      notifyError('تعذّر تجهيز النسخة الاحتياطية للبريد')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleRestoreFileChange(e) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+
+    setBusy(true)
+    try {
+      const text = await file.text()
+      const parsed = JSON.parse(text)
+      const collectionsMap = parsed?.collections && typeof parsed.collections === 'object'
+        ? parsed.collections
+        : parsed
+
+      if (!collectionsMap || typeof collectionsMap !== 'object') {
+        notifyError('ملف النسخة الاحتياطية غير صالح')
+        return
+      }
+
+      const ok = await writeCollectionsToIndexedDb(collectionsMap)
+      if (!ok) {
+        notifyError('تعذّر كتابة البيانات المستعادة في قاعدة البيانات المحلية')
+        return
+      }
+
+      notifySuccess('تمت استعادة النسخة الاحتياطية بنجاح، جاري تحديث التطبيق...')
+      setTimeout(() => {
+        window.location.reload()
+      }, 600)
+    } catch {
+      notifyError('تعذّر قراءة ملف النسخة الاحتياطية (تأكد من أنه ملف JSON صحيح)')
     } finally {
       setBusy(false)
     }
@@ -360,7 +483,7 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
           </label>
 
           <div className="pt-3 border-t border-primary/10 space-y-2.5">
-            <p className="text-xs font-semibold text-primary/80">نسخ احتياطي JSON عبر البريد الإلكتروني</p>
+            <p className="text-xs font-semibold text-primary/80">النسخ الاحتياطي واستعادة البيانات (JSON)</p>
             <div>
               <label className="label">البريد الإلكتروني المستلم للنسخة</label>
               <input
@@ -376,8 +499,18 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
             <button
               type="button"
               disabled={busy}
-              onClick={handleSendEmailBackup}
+              onClick={handleDownloadJson}
               className="btn btn-primary w-full text-xs"
+            >
+              <Download size={15} />
+              <span>{busy ? 'جاري التجهيز...' : 'حفظ / تنزيل نسخة احتياطية JSON'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleSendEmailBackup}
+              className="btn btn-ghost w-full text-xs"
             >
               <Mail size={15} />
               <span>إرسال نسخة JSON عبر البريد</span>
@@ -387,21 +520,29 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
               <button
                 type="button"
                 disabled={busy}
-                onClick={handleDownloadJson}
-                className="btn btn-ghost text-xs"
-              >
-                <Download size={14} />
-                <span>تنزيل JSON</span>
-              </button>
-              <button
-                type="button"
-                disabled={busy}
                 onClick={handleCopyJson}
                 className="btn btn-ghost text-xs"
               >
                 {copied ? <Check size={14} /> : <Copy size={14} />}
                 <span>{copied ? 'تم النسخ' : 'نسخ JSON'}</span>
               </button>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => restoreInputRef.current?.click()}
+                className="btn btn-ghost text-xs"
+              >
+                <Upload size={14} />
+                <span>استعادة JSON</span>
+              </button>
+              <input
+                ref={restoreInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleRestoreFileChange}
+                className="hidden"
+              />
             </div>
           </div>
         </div>
@@ -542,7 +683,7 @@ function Shell({ user, ui, onChangeUi, onResetUi }) {
                 type="button"
                 aria-label="إعدادات المظهر والنسخ الاحتياطي"
                 onClick={() => setSettingsOpen(true)}
-                className="w-10 h-10 rounded-full grid place-items-center border border-primary/12 bg-white/75 text-primary hover:bg-primary/6 transition"
+                className="w-9 h-9 rounded-xl border border-primary/12 bg-white/75 text-primary/80 grid place-items-center hover:bg-primary/6 transition"
               >
                 <Settings size={17} />
               </button>
@@ -550,32 +691,49 @@ function Shell({ user, ui, onChangeUi, onResetUi }) {
           </div>
         </header>
 
-        <main ref={scrollRef} className="flex-1 overflow-y-auto pb-20 md:pb-6">
-          <Routes>
-            <Route path="/" element={<Products />} />
-            <Route path="/movements" element={<Movements />} />
-            <Route path="/maintenance" element={<Maintenance />} />
-            <Route path="/invoices" element={<Invoices />} />
-            <Route path="/reports" element={<Reports />} />
-          </Routes>
+        <main ref={scrollRef} className="flex-1 overflow-y-auto px-4 md:px-8 py-4">
+          <div className="max-w-6xl mx-auto w-full pb-20 md:pb-6">
+            <Routes>
+              <Route path="/" element={<Products />} />
+              <Route path="/movements" element={<Movements />} />
+              <Route path="/maintenance" element={<Maintenance />} />
+              <Route path="/invoices" element={<Invoices />} />
+              <Route path="/reports" element={<Reports />} />
+            </Routes>
+          </div>
         </main>
 
-        {/* الشريط السفلي — الجوال */}
+        {/* شريط التنقل السفلي — الجوال */}
         <nav className="md:hidden shrink-0 bg-[#fffdf8]/90 backdrop-blur-xl border-t border-primary/8 pb-[env(safe-area-inset-bottom,0px)]">
-          <div className="grid grid-cols-5 px-1 py-1">
+          <div className="grid grid-cols-5 px-1 py-1.5">
             {NAV.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
                 end={item.to === '/'}
                 className={({ isActive }) =>
-                  `flex flex-col items-center justify-center py-1.5 px-1 rounded-xl text-[10.5px] font-semibold transition ${
-                    isActive ? 'text-primary bg-primary/8' : 'text-primary/50 hover:text-primary'
+                  `flex flex-col items-center justify-center py-1 rounded-xl text-[10.5px] font-semibold transition ${
+                    isActive ? 'text-primary font-bold' : 'text-primary/45'
                   }`
                 }
               >
-                <item.icon size={18} />
-                <span className="mt-0.5 truncate max-w-full">{item.label}</span>
+                {({ isActive }) => (
+                  <>
+                    <span
+                      className={`w-8 h-7 rounded-lg grid place-items-center mb-0.5 transition ${
+                        isActive ? 'text-white shadow-sm' : ''
+                      }`}
+                      style={
+                        isActive
+                          ? { backgroundImage: 'linear-gradient(135deg, #0a453a 0%, #12795e 100%)' }
+                          : undefined
+                      }
+                    >
+                      <item.icon size={15} />
+                    </span>
+                    <span className="truncate max-w-full">{item.label}</span>
+                  </>
+                )}
               </NavLink>
             ))}
           </div>
@@ -609,25 +767,25 @@ export default function App() {
   useEffect(() => {
     if (ui.theme !== 'system' || !window.matchMedia) return
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    const onChange = () => applyUiSettingsToDocument(ui)
-    mq.addEventListener?.('change', onChange)
-    return () => mq.removeEventListener?.('change', onChange)
+    const listener = () => applyUiSettingsToDocument(ui)
+    mq.addEventListener?.('change', listener)
+    return () => mq.removeEventListener?.('change', listener)
   }, [ui])
 
   function handleResetUi() {
     setUi(DEFAULT_UI_SETTINGS)
-    toast('تمت استعادة الإعدادات الافتراضية')
+    notifySuccess('تمت استعادة إعدادات المظهر الافتراضية')
   }
 
   return (
     <HashRouter>
+      <ToastHost />
       <Shell
         user={user}
         ui={ui}
         onChangeUi={setUi}
         onResetUi={handleResetUi}
       />
-      <ToastHost />
     </HashRouter>
   )
 }
