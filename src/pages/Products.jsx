@@ -1,5 +1,20 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Search, Plus, Minus, Pencil, FileUp, PackagePlus, AlertTriangle, Boxes, ScanLine, Barcode } from 'lucide-react'
+import {
+  Search,
+  Plus,
+  Minus,
+  Pencil,
+  FileUp,
+  PackagePlus,
+  AlertTriangle,
+  Boxes,
+  ScanLine,
+  Barcode,
+  X,
+  Layers,
+  StickyNote,
+  Tag,
+} from 'lucide-react'
 import { db } from '../lib/db'
 import { useLive } from '../lib/useLive'
 import ProductModal from '../components/ProductModal'
@@ -29,11 +44,170 @@ function cartonSizeOf(product) {
   return Number.isFinite(n) && n > 0 ? n : 0
 }
 
+function formatCartonsEquivalent(qty, cartonSize) {
+  if (!cartonSize || cartonSize <= 0) return ''
+  const exact = Number(qty || 0) / cartonSize
+  const rounded = Math.abs(exact - Math.round(exact)) < 0.001
+    ? String(Math.round(exact))
+    : exact.toFixed(2).replace(/\.?0+$/, '')
+  return `${fmtNum(rounded)} كرتونة`
+}
+
+function ProductDetailsModal({ product, onClose, onMove, onLabel, onEdit }) {
+  if (!product) return null
+
+  const st = statusOf(product)
+  const q = qtyOf(product)
+  const m = minOf(product)
+  const cSize = cartonSizeOf(product)
+  const cartonsText = formatCartonsEquivalent(q, cSize)
+  const noteText = String(product?.note || '').trim()
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs grid place-items-center p-4 overflow-y-auto"
+      onClick={onClose}
+    >
+      <div
+        className="card w-full max-w-md p-5 text-primary rise my-auto space-y-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 pb-3 border-b border-primary/10">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="font-display font-bold text-[17px] leading-snug break-words">
+                {product.name}
+              </h2>
+              <span
+                className="rounded-full px-2.5 py-0.5 text-[11px] font-bold"
+                style={{ color: st.color, backgroundColor: st.bg }}
+              >
+                {st.label}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-primary/50 num">
+              {product.barcode ? `باركود ${product.barcode}` : product.sku ? `كود ${product.sku}` : 'بدون باركود'}
+              {product.sku && product.barcode ? ` · كود ${product.sku}` : ''}
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="إغلاق"
+            onClick={onClose}
+            className="w-8 h-8 rounded-lg grid place-items-center text-primary/60 hover:bg-primary/8 shrink-0"
+          >
+            <X size={17} />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="rounded-xl bg-primary/5 border border-primary/10 p-3">
+            <p className="text-[11px] text-primary/55">الرصيد الحالي</p>
+            <p className="num font-display font-extrabold text-2xl text-primary mt-0.5">
+              {fmtNum(q)}
+            </p>
+            <p className="text-[11px] text-primary/50 mt-0.5">{unitOf(product)}</p>
+          </div>
+
+          <div className="rounded-xl bg-primary/5 border border-primary/10 p-3">
+            <p className="text-[11px] text-primary/55">الكرتون والمعادل</p>
+            {cSize > 0 ? (
+              <>
+                <p className="num font-display font-extrabold text-lg text-primary mt-0.5">
+                  يعادل {cartonsText}
+                </p>
+                <p className="num text-[11px] text-primary/50 mt-0.5">
+                  سعة الكرتون: {fmtNum(cSize)} {unitOf(product)}
+                </p>
+              </>
+            ) : (
+              <p className="text-xs text-primary/45 mt-1.5">غير محدد</p>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-2 text-xs">
+          {product.category ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/10 px-3 py-2 bg-white/60">
+              <span className="flex items-center gap-1.5 text-primary/60">
+                <Tag size={14} /> التصنيف
+              </span>
+              <span className="font-semibold text-primary">{product.category}</span>
+            </div>
+          ) : null}
+
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/10 px-3 py-2 bg-white/60">
+            <span className="flex items-center gap-1.5 text-primary/60">
+              <Layers size={14} /> حد التنبيه
+            </span>
+            <span className="num font-semibold text-primary">
+              {m > 0 ? `${fmtNum(m)} ${unitOf(product)}` : 'غير محدد'}
+            </span>
+          </div>
+
+          <div className="rounded-xl border border-primary/10 px-3 py-2.5 bg-white/60">
+            <p className="flex items-center gap-1.5 text-primary/60 mb-1">
+              <StickyNote size={14} /> الملاحظات
+            </p>
+            <p className="text-[12.5px] text-primary leading-relaxed whitespace-pre-wrap break-words">
+              {noteText || 'لا توجد ملاحظات مسجّلة لهذا الصنف.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-primary/10 grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              onClose()
+              onMove('in', product)
+            }}
+            className="btn btn-ghost text-xs text-[#1f7a5c]"
+          >
+            <Plus size={14} /> تزويد
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose()
+              onMove('out', product)
+            }}
+            className="btn btn-ghost text-xs text-[#b4622a]"
+          >
+            <Minus size={14} /> سحب
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose()
+              onLabel(product)
+            }}
+            className="btn btn-ghost text-xs"
+          >
+            <Barcode size={14} /> باركود
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose()
+              onEdit(product)
+            }}
+            className="btn btn-primary text-xs"
+          >
+            <Pencil size={14} /> تعديل
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export default function Products() {
   const { data: products, loading } = useLive('products', { order: '-updatedAt' })
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
   const [editing, setEditing] = useState(null)
+  const [selectedProduct, setSelectedProduct] = useState(null)
   const [formOpen, setFormOpen] = useState(false)
   const [presetBarcode, setPresetBarcode] = useState('')
   const [move, setMove] = useState({ open: false, type: 'in', product: null })
@@ -219,12 +393,19 @@ export default function Products() {
             const q = qtyOf(p)
             const m = minOf(p)
             const cSize = cartonSizeOf(p)
+            const cartonsText = formatCartonsEquivalent(q, cSize)
             const pct = m > 0 ? Math.min(100, Math.round((q / (m * 2)) * 100)) : 100
             return (
               <div key={p.id} className="card card-hover p-4 flex flex-col">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h3 className="font-display font-bold text-[15px] text-primary leading-snug break-words">{p.name}</h3>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedProduct(p)}
+                      className="text-start font-display font-bold text-[15px] text-primary leading-snug break-words hover:underline cursor-pointer"
+                    >
+                      {p.name}
+                    </button>
                     <p className="mt-1 text-[11px] text-primary/45 truncate num">
                       {p.barcode ? `باركود ${p.barcode}` : p.sku ? `كود ${p.sku}` : 'بدون باركود'}
                       {p.category ? ` · ${p.category}` : ''}
@@ -245,9 +426,15 @@ export default function Products() {
                       {unitOf(p)}
                       {cSize > 0 ? ` · الكرتون = ${fmtNum(cSize)}` : ''}
                     </p>
+                    {cartonsText ? (
+                      <p className="num text-[11px] font-semibold text-primary/65 mt-0.5">
+                        يعادل {cartonsText}
+                      </p>
+                    ) : null}
                   </div>
                   <div className="flex gap-1.5">
                     <button
+                      type="button"
                       aria-label="تزويد"
                       onClick={() => setMove({ open: true, type: 'in', product: p })}
                       className="w-10 h-10 grid place-items-center rounded-xl bg-[#1f7a5c]/10 text-[#1f7a5c] active:scale-95 transition"
@@ -255,6 +442,7 @@ export default function Products() {
                       <Plus size={17} />
                     </button>
                     <button
+                      type="button"
                       aria-label="سحب"
                       onClick={() => setMove({ open: true, type: 'out', product: p })}
                       className="w-10 h-10 grid place-items-center rounded-xl bg-[#b4622a]/12 text-[#b4622a] active:scale-95 transition"
@@ -262,6 +450,7 @@ export default function Products() {
                       <Minus size={17} />
                     </button>
                     <button
+                      type="button"
                       aria-label="باركود وملصقات"
                       onClick={() => setLabelProduct(p)}
                       className="w-10 h-10 grid place-items-center rounded-xl bg-primary/7 text-primary/70 active:scale-95 transition"
@@ -269,6 +458,7 @@ export default function Products() {
                       <Barcode size={16} />
                     </button>
                     <button
+                      type="button"
                       aria-label="تعديل"
                       onClick={() => openEdit(p)}
                       className="w-10 h-10 grid place-items-center rounded-xl bg-primary/7 text-primary/70 active:scale-95 transition"
@@ -291,6 +481,14 @@ export default function Products() {
           })}
         </div>
       )}
+
+      <ProductDetailsModal
+        product={selectedProduct}
+        onClose={() => setSelectedProduct(null)}
+        onMove={(type, product) => setMove({ open: true, type, product })}
+        onLabel={(product) => setLabelProduct(product)}
+        onEdit={(product) => openEdit(product)}
+      />
 
       <ProductModal
         open={formOpen}
