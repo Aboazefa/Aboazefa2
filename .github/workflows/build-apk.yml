@@ -54,10 +54,10 @@ jobs:
 
       - name: Add Capacitor and build Debug APK
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/filesystem @capacitor/share
           npx cap init "Abo Hudhaifa" "com.abohudhaifa.app" --web-dir dist || true
           npx cap add android || true
-          npx cap copy android
+          npx cap sync android
 
           SECRET_VAL="${{ secrets.ANDROID_KEYSTORE_BASE64 }}"
           if [ -z "$SECRET_VAL" ]; then
@@ -106,6 +106,7 @@ jobs:
           import android.os.Bundle;
           import android.webkit.PermissionRequest;
           import android.webkit.WebChromeClient;
+          import android.widget.Toast;
           import androidx.core.app.ActivityCompat;
           import androidx.core.content.ContextCompat;
           import com.getcapacitor.BridgeActivity;
@@ -133,6 +134,10 @@ jobs:
                     runOnUiThread(() -> request.grant(request.getResources()));
                   }
                 });
+
+                this.bridge.getWebView().setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) ->
+                  runOnUiThread(() -> Toast.makeText(this, "جاري حفظ الملف...", Toast.LENGTH_SHORT).show())
+                );
               }
             }
           }
@@ -147,5 +152,4 @@ jobs:
         with:
           name: app-debug-apk
           path: "**/app/build/outputs/apk/debug/app-debug.apk"
-
           
