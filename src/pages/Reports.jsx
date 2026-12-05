@@ -146,21 +146,22 @@ export default function Reports() {
         }
       }
 
-      url = URL.createObjectURL(pdfBlob)
-      const opened = window.open(url, '_blank', 'noopener,noreferrer')
-      if (!opened) {
-        const a = document.createElement('a')
-        a.href = url
-        a.download = fileName
-        a.rel = 'noopener'
-        document.body.appendChild(a)
-        a.click()
-        a.remove()
-      }
-      setTimeout(() => {
-        if (url) URL.revokeObjectURL(url)
-      }, 30000)
-      toast('تم فتح ملف PDF — يمكنك حفظه من القائمة')
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onloadend = () => resolve(String(reader.result || ''))
+        reader.onerror = () => reject(new Error('تعذّر قراءة ملف PDF'))
+        reader.readAsDataURL(pdfBlob)
+      })
+
+      const a = document.createElement('a')
+      a.href = dataUrl
+      a.download = fileName
+      a.rel = 'noopener'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+
+      toast('تم إرسال أمر تنزيل PDF — إن لم يظهر في التنزيلات فالمتصفح الداخلي يمنع حفظ الملفات')
     } catch (err) {
       if (url) URL.revokeObjectURL(url)
       if (err?.name === 'AbortError') return
@@ -168,7 +169,8 @@ export default function Reports() {
     } finally {
       setSavingPdf(false)
     }
-     }
+    }
+  
   
 
   async function onExcel() {
