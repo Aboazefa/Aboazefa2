@@ -18,6 +18,17 @@ const FILTERS = [
   { key: 'out', label: 'منتهي' },
 ]
 
+function cartonSizeOf(product) {
+  const raw =
+    product?.unitsPerCarton ??
+    product?.perCarton ??
+    product?.cartonQty ??
+    product?.itemsPerCarton ??
+    0
+  const n = Number(raw)
+  return Number.isFinite(n) && n > 0 ? n : 0
+}
+
 export default function Products() {
   const { data: products, loading } = useLive('products', { order: '-updatedAt' })
   const [search, setSearch] = useState('')
@@ -207,6 +218,7 @@ export default function Products() {
             const st = statusOf(p)
             const q = qtyOf(p)
             const m = minOf(p)
+            const cSize = cartonSizeOf(p)
             const pct = m > 0 ? Math.min(100, Math.round((q / (m * 2)) * 100)) : 100
             return (
               <div key={p.id} className="card card-hover p-4 flex flex-col">
@@ -229,7 +241,10 @@ export default function Products() {
                 <div className="mt-3 flex items-end justify-between gap-2">
                   <div>
                     <p className="num font-display text-3xl font-extrabold text-primary leading-none">{fmtNum(q)}</p>
-                    <p className="text-[11px] text-primary/40 mt-1">{unitOf(p)}</p>
+                    <p className="text-[11px] text-primary/40 mt-1">
+                      {unitOf(p)}
+                      {cSize > 0 ? ` · الكرتون = ${fmtNum(cSize)}` : ''}
+                    </p>
                   </div>
                   <div className="flex gap-1.5">
                     <button
