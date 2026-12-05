@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { HashRouter, Routes, Route, NavLink, useLocation } from 'react-router-dom'
 import {
-  Boxes, ArrowLeftRight, FileBarChart, UserRound, Wrench, Settings, Sun, Moon, Monitor, RotateCcw, X, Mail, Download, Copy, Check,
+  Boxes, ArrowLeftRight, FileBarChart, FileText, Wrench, Settings, Sun, Moon, Monitor, RotateCcw, X, Mail, Download, Copy, Check,
 } from 'lucide-react'
 import Products from './pages/Products'
 import Movements from './pages/Movements'
 import Maintenance from './pages/Maintenance'
+import Invoices from './pages/Invoices'
 import Reports from './pages/Reports'
 import { ToastHost, toast } from './components/Toast'
 
@@ -13,6 +14,7 @@ const NAV = [
   { to: '/', label: 'المنتجات', icon: Boxes, hint: 'كل ما على الرف وأرصدته' },
   { to: '/movements', label: 'الحركات', icon: ArrowLeftRight, hint: 'وارد وصادر ومرتجع وجرد' },
   { to: '/maintenance', label: 'الصيانة', icon: Wrench, hint: 'فواتير صرف ومرتجع' },
+  { to: '/invoices', label: 'الفواتير', icon: FileText, hint: 'فواتير الزبائن وتصدير PDF' },
   { to: '/reports', label: 'التقارير', icon: FileBarChart, hint: 'جرد يومي وملفات' },
 ]
 
@@ -32,7 +34,7 @@ const DEFAULT_UI_SETTINGS = {
   showHints: true,
 }
 
-const BACKUP_COLLECTIONS = ['products', 'movements', 'maintenance', 'maintenance_items', 'reports', 'settings']
+const BACKUP_COLLECTIONS = ['products', 'movements', 'maintenance', 'maintenance_items', 'invoices', 'reports', 'settings']
 const IDB_NAME = 'raf_inventory_local_db_v1'
 const IDB_STORE = 'records'
 const LS_FALLBACK_PREFIX = 'raf_ls_v1_'
@@ -235,7 +237,6 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
       }
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
-      
     } finally {
       setBusy(false)
     }
@@ -545,51 +546,40 @@ function Shell({ user, ui, onChangeUi, onResetUi }) {
               >
                 <Settings size={17} />
               </button>
-              <div
-                aria-label="الحساب المحلي"
-                className="md:hidden w-10 h-10 rounded-full grid place-items-center shrink-0 text-[12.5px] font-bold text-white"
-                style={{
-                  backgroundImage: 'linear-gradient(145deg, #c98a3d 0%, #a86f26 100%)',
-                  boxShadow: '0 8px 16px -10px rgba(10,69,58,0.9)',
-                }}
-              >
-                {user ? name.slice(0, 1).toUpperCase() : <UserRound size={17} />}
-              </div>
             </div>
           </div>
-          <div className="gold-line" />
         </header>
 
-        <main
-          ref={scrollRef}
-          className="flex-1 min-h-0 overflow-y-auto pb-[calc(6.1rem+env(safe-area-inset-bottom,0px))] md:pb-8"
-        >
+        <main ref={scrollRef} className="flex-1 overflow-y-auto pb-20 md:pb-6">
           <Routes>
             <Route path="/" element={<Products />} />
             <Route path="/movements" element={<Movements />} />
             <Route path="/maintenance" element={<Maintenance />} />
+            <Route path="/invoices" element={<Invoices />} />
             <Route path="/reports" element={<Reports />} />
-            <Route path="*" element={<Products />} />
           </Routes>
         </main>
 
-        <div className="md:hidden dock-wrap">
-          <nav className="dock">
+        {/* الشريط السفلي — الجوال */}
+        <nav className="md:hidden shrink-0 bg-[#fffdf8]/90 backdrop-blur-xl border-t border-primary/8 pb-[env(safe-area-inset-bottom,0px)]">
+          <div className="grid grid-cols-5 px-1 py-1">
             {NAV.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
                 end={item.to === '/'}
-                className={({ isActive }) => `dock-item ${isActive ? 'dock-item-on' : ''}`}
+                className={({ isActive }) =>
+                  `flex flex-col items-center justify-center py-1.5 px-1 rounded-xl text-[10.5px] font-semibold transition ${
+                    isActive ? 'text-primary bg-primary/8' : 'text-primary/50 hover:text-primary'
+                  }`
+                }
               >
-                <span className="dock-icon">
-                  <item.icon size={17} />
-                </span>
-                <span className="text-[10px] font-semibold">{item.label}</span>
+                <item.icon size={18} />
+                <span className="mt-0.5 truncate max-w-full">{item.label}</span>
               </NavLink>
             ))}
-          </nav>
-        </div>
+          </div>
+        </nav>
       </div>
 
       <UiSettingsModal
@@ -608,34 +598,35 @@ export default function App() {
   const [ui, setUi] = useState(() => getInitialUiSettings())
 
   useEffect(() => {
-    document.documentElement.lang = 'ar'
-    document.documentElement.dir = 'rtl'
-  }, [])
-
-  useEffect(() => {
     applyUiSettingsToDocument(ui)
     try {
-    localStorage.setItem(UI_SETTINGS_KEY, JSON.stringify(ui))
+      localStorage.setItem(UI_SETTINGS_KEY, JSON.stringify(ui))
     } catch {
-      // تجاهل أخطاء التخزين إن وُجدت
+      // تجاهل أخطاء التخزين
     }
   }, [ui])
 
   useEffect(() => {
     if (ui.theme !== 'system' || !window.matchMedia) return
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    const handleChange = () => applyUiSettingsToDocument(ui)
-    mq.addEventListener('change', handleChange)
-    return () => mq.removeEventListener('change', handleChange)
+    const onChange = () => applyUiSettingsToDocument(ui)
+    mq.addEventListener?.('change', onChange)
+    return () => mq.removeEventListener?.('change', onChange)
   }, [ui])
 
   function handleResetUi() {
     setUi(DEFAULT_UI_SETTINGS)
+    toast('تمت استعادة الإعدادات الافتراضية')
   }
 
   return (
     <HashRouter>
-      <Shell user={user} ui={ui} onChangeUi={setUi} onResetUi={handleResetUi} />
+      <Shell
+        user={user}
+        ui={ui}
+        onChangeUi={setUi}
+        onResetUi={handleResetUi}
+      />
       <ToastHost />
     </HashRouter>
   )
