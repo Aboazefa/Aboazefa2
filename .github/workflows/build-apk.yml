@@ -38,29 +38,44 @@ jobs:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASS_SECRET: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
+          set -e
           mkdir -p ~/.android .keystore
+          KS_FILE=".keystore/debug.keystore"
+          ALIAS="androiddebugkey"
+          FALLBACK_SEED="abo-hudhaifa-fixed-keystore-key-2026-v1"
+          FALLBACK_PASS=$(printf "%s" "$FALLBACK_SEED" | sha256sum | cut -c1-16)
+          RESOLVED_PASS=""
+          VALID_EXISTING=false
+
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > .keystore/debug.keystore
-            if [ -n "$KEYSTORE_PASS_SECRET" ]; then
-              PASS="$KEYSTORE_PASS_SECRET"
-            else
-              PASS=$(printf "%s" "$KEYSTORE_B64" | sha256sum | cut -c1-16)
+            if echo "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$KS_FILE" 2>/dev/null && [ -s "$KS_FILE" ]; then
+              B64_SHA_PASS=$(printf "%s" "$KEYSTORE_B64" | tr -d '[:space:]' | sha256sum | cut -c1-16)
+              for cand in "$KEYSTORE_PASS_SECRET" "android" "$B64_SHA_PASS" "$FALLBACK_PASS"; do
+                if [ -n "$cand" ] && keytool -list -keystore "$KS_FILE" -alias "$ALIAS" -storepass "$cand" >/dev/null 2>&1; then
+                  RESOLVED_PASS="$cand"
+                  VALID_EXISTING=true
+                  break
+                fi
+              done
             fi
-          else
-            SECRET_VAL="abo-hudhaifa-fixed-keystore-key-2026-v1"
-            PASS=$(printf "%s" "$SECRET_VAL" | sha256sum | cut -c1-16)
+          fi
+
+          if [ "$VALID_EXISTING" = false ]; then
+            rm -f "$KS_FILE"
+            RESOLVED_PASS="$FALLBACK_PASS"
             keytool -genkeypair \
-              -keystore .keystore/debug.keystore \
-              -storepass "$PASS" \
-              -alias androiddebugkey \
-              -keypass "$PASS" \
+              -keystore "$KS_FILE" \
+              -storepass "$RESOLVED_PASS" \
+              -alias "$ALIAS" \
+              -keypass "$RESOLVED_PASS" \
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Abo Hudhaifa, OU=App, O=AboHudhaifa, L=Hama, S=Hama, C=SY"
           fi
-          cp .keystore/debug.keystore ~/.android/debug.keystore
-          echo "KEYSTORE_PASS=$PASS" >> "$GITHUB_ENV"
+
+          cp "$KS_FILE" ~/.android/debug.keystore
+          echo "KEYSTORE_PASS=$RESOLVED_PASS" >> "$GITHUB_ENV"
 
       - name: Add Capacitor and build Debug APK
         env:
