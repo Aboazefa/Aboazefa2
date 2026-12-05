@@ -39,15 +39,18 @@ export async function createPdfBlobFromElement(element) {
   const usableWidth = pageWidth - marginX * 2
   const maxPageHeightMm = pageHeight - marginY * 2
 
-  // نصنع حاوية مؤقتة بعرض ثابت لتثبيت التنسيق والخط العربي ومنع التداخل
+  // حاوية مؤقتة داخل نطاق الشاشة بشفافية كاملة لحساب RTL و flex/grid بدقة بدون قصّ
   const wrapper = document.createElement('div')
   wrapper.style.position = 'fixed'
-  wrapper.style.left = '-10000px'
+  wrapper.style.left = '0'
   wrapper.style.top = '0'
-  wrapper.style.width = '794px' // عرض مناسب لصفحة A4 تقريباً بدقة ثابتة
+  wrapper.style.width = '794px'
   wrapper.style.background = '#ffffff'
   wrapper.style.direction = 'rtl'
+  wrapper.style.opacity = '0'
+  wrapper.style.pointerEvents = 'none'
   wrapper.style.zIndex = '-1'
+  wrapper.style.overflow = 'hidden'
 
   const clone = element.cloneNode(true)
   clone.style.width = '100%'
@@ -58,18 +61,25 @@ export async function createPdfBlobFromElement(element) {
   clone.style.letterSpacing = '0px'
   clone.style.wordSpacing = 'normal'
   clone.style.fontVariantLigatures = 'normal'
+  clone.style.overflow = 'visible'
   clone.style.fontFamily = "'Cairo', 'Tajawal', 'Noto Sans Arabic', 'Tahoma', 'Arial', sans-serif"
 
-  // إزالة أي أزرار تنزيل أو إغلاق داخل نسخة الـ PDF إن وجدت
+  // إزالة أي أزرار أو عناصر مستبعدة من التصدير
   clone.querySelectorAll('button, [data-no-pdf="true"]').forEach((el) => el.remove())
 
-  // تحسين النصوص والجداول داخل النسخة لمنع التداخل والانقسام السيئ
+  // منع قصّ النصوص أو اقتطاع البطاقات الداخلية أثناء التصوير
   clone.querySelectorAll('*').forEach((el) => {
     if (!(el instanceof HTMLElement)) return
     el.style.letterSpacing = '0px'
     el.style.wordSpacing = 'normal'
     el.style.fontVariantLigatures = 'normal'
     el.style.boxSizing = 'border-box'
+    el.style.overflow = 'visible'
+    el.style.textOverflow = 'clip'
+
+    if (el.tagName === 'P' || el.tagName === 'SPAN' || el.tagName === 'DIV') {
+      el.style.minWidth = '0'
+    }
     if (el.tagName === 'TABLE') {
       el.style.width = '100%'
       el.style.borderCollapse = 'collapse'
@@ -86,7 +96,6 @@ export async function createPdfBlobFromElement(element) {
   try {
     await waitFrames(2)
 
-    // نلتقط الكتل الرئيسية (عناوين، بطاقات، جداول) بشكل منفصل لتجنب قصّ الجدول في نصف السطر
     const blocks = Array.from(clone.children).filter((el) => {
       if (!(el instanceof HTMLElement)) return false
       const rect = el.getBoundingClientRect()
@@ -113,7 +122,6 @@ export async function createPdfBlobFromElement(element) {
       const blockHeightMm = (canvas.height * usableWidth) / canvas.width
       const imgData = canvas.toDataURL('image/jpeg', 0.94)
 
-      // إذا كانت الكتلة أكبر من ارتفاع صفحة كاملة، نُقسّمها على صفحات دون تداخل
       if (blockHeightMm > maxPageHeightMm) {
         if (!isFirstPage && currentYmm > marginY) {
           pdf.addPage()
@@ -172,7 +180,6 @@ export async function createPdfBlobFromElement(element) {
         continue
       }
 
-      // إذا لم تتسع الكتلة في المساحة المتبقية من الصفحة الحالية، نبدأ صفحة جديدة
       if (!isFirstPage && currentYmm + blockHeightMm > pageHeight - marginY) {
         pdf.addPage()
         currentYmm = marginY
