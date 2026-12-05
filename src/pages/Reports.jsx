@@ -121,13 +121,53 @@ export default function Reports() {
     }
   }
 
-    async function handleDownloadPdf() {
+   async function handleDownloadPdf() {
     if (!reportRef.current || !reportModal || savingPdf) return
     setSavingPdf(true)
     const fileName = `جرد-${reportModal.day}.pdf`
     let url = ''
     try {
       const pdfBlob = await createPdfBlobFromElement(reportRef.current)
+
+      const cap = typeof window !== 'undefined' ? window.Capacitor : null
+      const isNative = Boolean(cap?.isNativePlatform?.())
+
+      if (isNative) {
+        const Filesystem = cap?.Plugins?.Filesystem
+        const Share = cap?.Plugins?.Share
+
+        if (Filesystem?.writeFile) {
+          const base64Data = await new Promise((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onloadend = () => {
+              const res = String(reader.result || '')
+              resolve(res.includes(',') ? res.split(',')[1] : res)
+            }
+            reader.onerror = () => reject(new Error('تعذّر قراءة ملف PDF'))
+            reader.readAsDataURL(pdfBlob)
+          })
+
+          const dir = Filesystem.Directory?.Documents || Filesystem.Directory?.Cache || 'DOCUMENTS'
+          const writeRes = await Filesystem.writeFile({
+            path: fileName,
+            data: base64Data,
+            directory: dir,
+          })
+
+          if (Share?.share && writeRes?.uri) {
+            await Share.share({
+              title: fileName,
+              url: writeRes.uri,
+              dialogTitle: 'حفظ أو مشاركة ملف PDF',
+            })
+            toast('تم حفظ ملف PDF وفتح خيارات المشاركة')
+            return
+          }
+
+          toast(`تم حفظ ${fileName} في مجلد المستندات`)
+          return
+        }
+      }
 
       if (typeof navigator !== 'undefined' && navigator.share && navigator.canShare) {
         const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' })
@@ -157,7 +197,8 @@ export default function Reports() {
     } finally {
       setSavingPdf(false)
     }
-    }
+      }
+  
   
 
   async function onExcel() {
