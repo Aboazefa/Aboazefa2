@@ -83,9 +83,14 @@ jobs:
           python3 -c '
           p = "android/app/src/main/AndroidManifest.xml"
           s = open(p, encoding="utf-8").read()
-          perm = "<uses-permission android:name=\"android.permission.CAMERA\" />\n"
-          if perm.strip() not in s:
-              s = s.replace("<application", perm + "    <application", 1)
+          perms = [
+              "<uses-permission android:name=\"android.permission.CAMERA\" />",
+              "<uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />",
+              "<uses-permission android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\" android:maxSdkVersion=\"28\" />"
+          ]
+          for perm in perms:
+              if perm not in s:
+                  s = s.replace("<application", perm + "\n    <application", 1)
           open(p, "w", encoding="utf-8").write(s)
           '
 
@@ -94,21 +99,41 @@ jobs:
           package com.abohudhaifa.app;
 
           import android.Manifest;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.content.ContentValues;
           import android.content.pm.PackageManager;
+          import android.net.Uri;
+          import android.os.Build;
           import android.os.Bundle;
+          import android.os.Environment;
+          import android.provider.MediaStore;
+          import android.util.Base64;
           import android.webkit.PermissionRequest;
+          import android.webkit.URLUtil;
           import android.webkit.WebChromeClient;
           import android.widget.Toast;
           import androidx.core.app.ActivityCompat;
+          import androidx.core.app.NotificationCompat;
           import androidx.core.content.ContextCompat;
           import com.getcapacitor.BridgeActivity;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.OutputStream;
+          import java.text.SimpleDateFormat;
+          import java.util.Date;
+          import java.util.Locale;
 
           public class MainActivity extends BridgeActivity {
             private static final int CAMERA_PERMISSION_CODE = 1001;
+            private static final String DOWNLOAD_CHANNEL_ID = "pdf_downloads_channel";
+            private int notificationCounter = 2000;
 
             @Override
             protected void onCreate(Bundle savedInstanceState) {
               super.onCreate(savedInstanceState);
+
+              createDownloadNotificationChannel();
 
               if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
                   != PackageManager.PERMISSION_GRANTED) {
@@ -116,6 +141,16 @@ jobs:
                     this,
                     new String[]{Manifest.permission.CAMERA},
                     CAMERA_PERMISSION_CODE
+                );
+              }
+
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                  && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                  != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                    1002
                 );
               }
 
@@ -127,9 +162,110 @@ jobs:
                   }
                 });
 
-                this.bridge.getWebView().setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) ->
-                  runOnUiThread(() -> Toast.makeText(this, "جاري حفظ الملف...", Toast.LENGTH_SHORT).show())
+                this.bridge.getWebView().setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+                  String guessedName = URLUtil.guessFileName(url, contentDisposition, mimetype);
+                  if (guessedName == null || guessedName.trim().isEmpty() || guessedName.equals("downloadfile.bin")) {
+                    String stamp = new SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(new Date());
+                    guessedName = "report-" + stamp + ".pdf";
+                  }
+                  if (!guessedName.toLowerCase(Locale.US).endsWith(".pdf")) {
+                    guessedName = guessedName + ".pdf";
+                  }
+                  final String finalFileName = guessedName;
+
+                  runOnUiThread(() -> {
+                    Toast.makeText(this, "جاري حفظ الملف...", Toast.LENGTH_SHORT).show();
+                    if (url != null && url.startsWith("data:")) {
+                      saveDataUrlToDownloads(url, finalFileName);
+                    } else {
+                      Toast.makeText(this, "تعذّر حفظ الرابط المباشر داخل التطبيق", Toast.LENGTH_SHORT).show();
+                    }
+                  });
+                });
+              }
+            }
+
+            private void saveDataUrlToDownloads(String dataUrl, String fileName) {
+              try {
+                int commaIndex = dataUrl.indexOf(',');
+                if (commaIndex == -1) {
+                  Toast.makeText(this, "صيغة ملف غير صالحة", Toast.LENGTH_SHORT).show();
+                  return;
+                }
+                String base64Part = dataUrl.substring(commaIndex + 1);
+                byte[] fileBytes = Base64.decode(base64Part, Base64.DEFAULT);
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                  ContentValues values = new ContentValues();
+                  values.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                  values.put(MediaStore.Downloads.MIME_TYPE, "application/pdf");
+                  values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                  values.put(MediaStore.Downloads.IS_PENDING, 1);
+
+                  Uri itemUri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                  if (itemUri == null) {
+                    Toast.makeText(this, "تعذّر إنشاء الملف في التنزيلات", Toast.LENGTH_SHORT).show();
+                    return;
+                  }
+
+                  try (OutputStream out = getContentResolver().openOutputStream(itemUri)) {
+                    if (out != null) {
+                      out.write(fileBytes);
+                      out.flush();
+                    }
+                  }
+
+                  ContentValues completed = new ContentValues();
+                  completed.put(MediaStore.Downloads.IS_PENDING, 0);
+                  getContentResolver().update(itemUri, completed, null, null);
+                } else {
+                  File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                  if (!downloadsDir.exists()) {
+                    downloadsDir.mkdirs();
+                  }
+                  File outFile = new File(downloadsDir, fileName);
+                  try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    fos.write(fileBytes);
+                    fos.flush();
+                  }
+                }
+
+                showDownloadNotification(fileName);
+                Toast.makeText(this, "تم تنزيل الملف في مجلد Downloads: " + fileName, Toast.LENGTH_LONG).show();
+              } catch (Exception e) {
+                Toast.makeText(this, "فشل حفظ الملف: " + e.getMessage(), Toast.LENGTH_LONG).show();
+              }
+            }
+
+            private void createDownloadNotificationChannel() {
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel channel = new NotificationChannel(
+                    DOWNLOAD_CHANNEL_ID,
+                    "تنزيل الملفات",
+                    NotificationManager.IMPORTANCE_DEFAULT
                 );
+                channel.setDescription("إشعارات اكتمال تنزيل ملفات PDF");
+                NotificationManager manager = getSystemService(NotificationManager.class);
+                if (manager != null) {
+                  manager.createNotificationChannel(channel);
+                }
+              }
+            }
+
+            private void showDownloadNotification(String fileName) {
+              try {
+                NotificationCompat.Builder builder = new NotificationCompat.Builder(this, DOWNLOAD_CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setContentTitle("اكتمل التنزيل")
+                    .setContentText(fileName + " — مجلد Downloads")
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .setAutoCancel(true);
+
+                NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                if (manager != null) {
+                  manager.notify(notificationCounter++, builder.build());
+                }
+              } catch (Exception ignored) {
               }
             }
           }
