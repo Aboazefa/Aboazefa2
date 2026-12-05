@@ -165,13 +165,15 @@ jobs:
                 this.bridge.getWebView().setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
                   String guessedName = URLUtil.guessFileName(url, contentDisposition, mimetype);
                   if (guessedName == null || guessedName.trim().isEmpty() || guessedName.equals("downloadfile.bin")) {
-                    String stamp = new SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(new Date());
-                    guessedName = "report-" + stamp + ".pdf";
+                    guessedName = "report.pdf";
                   }
                   if (!guessedName.toLowerCase(Locale.US).endsWith(".pdf")) {
                     guessedName = guessedName + ".pdf";
                   }
-                  final String finalFileName = guessedName;
+                  String stamp = new SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(new Date());
+                  final String finalFileName = (url != null && url.startsWith("data:"))
+                      ? "report-" + stamp + ".pdf"
+                      : guessedName;
 
                   runOnUiThread(() -> {
                     Toast.makeText(this, "جاري حفظ الملف...", Toast.LENGTH_SHORT).show();
