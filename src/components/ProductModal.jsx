@@ -14,6 +14,7 @@ export default function ProductModal({ open, onClose, product = null, presetBarc
   const [scanOpen, setScanOpen] = useState(false)
   const [category, setCategory] = useState('')
   const [unit, setUnit] = useState('قطعة')
+  const [unitsPerCarton, setUnitsPerCarton] = useState('')
   const [qty, setQty] = useState('')
   const [minQty, setMinQty] = useState('')
   const [note, setNote] = useState('')
@@ -28,6 +29,13 @@ export default function ProductModal({ open, onClose, product = null, presetBarc
     setScanOpen(false)
     setCategory(product?.category || '')
     setUnit(product?.unit || 'قطعة')
+    const existingCarton =
+      product?.unitsPerCarton ??
+      product?.perCarton ??
+      product?.cartonQty ??
+      product?.itemsPerCarton ??
+      ''
+    setUnitsPerCarton(existingCarton !== '' && Number(existingCarton) > 0 ? String(existingCarton) : '')
     setQty(editing ? String(product?.qty ?? '') : '')
     setMinQty(product?.minQty != null ? String(product.minQty) : '')
     setNote(product?.note || '')
@@ -40,12 +48,14 @@ export default function ProductModal({ open, onClose, product = null, presetBarc
     if (!name.trim()) { setError('اكتب اسم المنتج'); return }
     setSaving(true)
     try {
+      const parsedCarton = Math.max(0, parseNum(unitsPerCarton))
       const payload = {
         name: name.trim(),
         sku: sku.trim(),
         barcode: String(barcode || '').trim(),
         category: category.trim(),
         unit: (unit || 'قطعة').trim(),
+        unitsPerCarton: parsedCarton,
         minQty: parseNum(minQty),
         note: note.trim(),
       }
@@ -81,6 +91,9 @@ export default function ProductModal({ open, onClose, product = null, presetBarc
     }
   }
 
+  const cartonNum = Math.max(0, parseNum(unitsPerCarton))
+  const qtyNum = Math.max(0, parseNum(qty))
+
   return (
     <Modal
       open={open}
@@ -88,7 +101,7 @@ export default function ProductModal({ open, onClose, product = null, presetBarc
       title={editing ? 'تعديل منتج' : 'منتج جديد'}
       subtitle={editing ? product?.name : 'اسم المنتج والوحدة يكفيان للبدء'}
       footer={
-        <button className="btn btn-primary w-full" onClick={save} disabled={saving}>
+        <button type="button" className="btn btn-primary w-full" onClick={save} disabled={saving}>
           {saving ? 'جارٍ الحفظ…' : editing ? 'حفظ التعديلات' : 'إضافة المنتج'}
         </button>
       }
@@ -142,6 +155,7 @@ export default function ProductModal({ open, onClose, product = null, presetBarc
             {UNITS.map((u) => (
               <button
                 key={u}
+                type="button"
                 onClick={() => setUnit(u)}
                 className={`rounded-full px-3 py-1 text-[12px] font-medium border transition ${
                   unit === u ? 'bg-primary text-white border-transparent' : 'bg-white text-primary/60 border-primary/12'
@@ -151,6 +165,22 @@ export default function ProductModal({ open, onClose, product = null, presetBarc
               </button>
             ))}
           </div>
+        </div>
+
+        <div>
+          <label className="label">عدد القطع في الكرتون (اختياري)</label>
+          <input
+            className="field num"
+            inputMode="numeric"
+            placeholder="مثال: 24"
+            value={unitsPerCarton}
+            onChange={(e) => setUnitsPerCarton(e.target.value)}
+          />
+          <p className="text-[11px] text-primary/40 mt-1">
+            {cartonNum > 0 && qtyNum > 0
+              ? `يعادل تقريباً ${fmtNum((qtyNum / cartonNum).toFixed(1))} كرتون بسعة ${fmtNum(cartonNum)} لكل كرتون.`
+              : 'اتركه فارغاً إذا لم يكن للصنف سعة كرتون محددة.'}
+          </p>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
