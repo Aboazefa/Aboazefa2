@@ -6,6 +6,7 @@ import {
   Plus,
   History,
   RotateCcw,
+  Undo2,
   Wrench,
   X,
   FileText,
