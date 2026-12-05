@@ -121,7 +121,7 @@ export default function Reports() {
     }
   }
 
-   async function handleDownloadPdf() {
+  async function handleDownloadPdf() {
     if (!reportRef.current || !reportModal || savingPdf) return
     setSavingPdf(true)
     const fileName = `جرد-${reportModal.day}.pdf`
@@ -129,67 +129,38 @@ export default function Reports() {
     try {
       const pdfBlob = await createPdfBlobFromElement(reportRef.current)
 
-      const cap = typeof window !== 'undefined' ? window.Capacitor : null
-      const isNative = Boolean(cap?.isNativePlatform?.())
-
-      if (isNative) {
-        const Filesystem = cap?.Plugins?.Filesystem
-        const Share = cap?.Plugins?.Share
-
-        if (Filesystem?.writeFile) {
-          const base64Data = await new Promise((resolve, reject) => {
-            const reader = new FileReader()
-            reader.onloadend = () => {
-              const res = String(reader.result || '')
-              resolve(res.includes(',') ? res.split(',')[1] : res)
-            }
-            reader.onerror = () => reject(new Error('تعذّر قراءة ملف PDF'))
-            reader.readAsDataURL(pdfBlob)
-          })
-
-          const dir = Filesystem.Directory?.Documents || Filesystem.Directory?.Cache || 'DOCUMENTS'
-          const writeRes = await Filesystem.writeFile({
-            path: fileName,
-            data: base64Data,
-            directory: dir,
-          })
-
-          if (Share?.share && writeRes?.uri) {
-            await Share.share({
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' })
+        try {
+          if (!navigator.canShare || navigator.canShare({ files: [pdfFile] })) {
+            await navigator.share({
+              files: [pdfFile],
               title: fileName,
-              url: writeRes.uri,
-              dialogTitle: 'حفظ أو مشاركة ملف PDF',
+              text: fileName,
             })
-            toast('تم حفظ ملف PDF وفتح خيارات المشاركة')
+            toast('تم فتح خيارات الحفظ والمشاركة')
             return
           }
-
-          toast(`تم حفظ ${fileName} في مجلد المستندات`)
-          return
-        }
-      }
-
-      if (typeof navigator !== 'undefined' && navigator.share && navigator.canShare) {
-        const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' })
-        if (navigator.canShare({ files: [pdfFile] })) {
-          await navigator.share({ files: [pdfFile], title: fileName })
-          toast('تم مشاركة/حفظ ملف PDF')
-          return
+        } catch (shareErr) {
+          if (shareErr?.name === 'AbortError') return
         }
       }
 
       url = URL.createObjectURL(pdfBlob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = fileName
-      a.rel = 'noopener'
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
+      const opened = window.open(url, '_blank', 'noopener,noreferrer')
+      if (!opened) {
+        const a = document.createElement('a')
+        a.href = url
+        a.download = fileName
+        a.rel = 'noopener'
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+      }
       setTimeout(() => {
         if (url) URL.revokeObjectURL(url)
-      }, 15000)
-      toast('تم تجهيز ملف PDF للتنزيل')
+      }, 30000)
+      toast('تم فتح ملف PDF — يمكنك حفظه من القائمة')
     } catch (err) {
       if (url) URL.revokeObjectURL(url)
       if (err?.name === 'AbortError') return
@@ -197,8 +168,7 @@ export default function Reports() {
     } finally {
       setSavingPdf(false)
     }
-      }
-  
+     }
   
 
   async function onExcel() {
