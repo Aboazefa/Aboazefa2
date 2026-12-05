@@ -59,6 +59,18 @@ jobs:
           npx cap add android || true
           npx cap sync android
 
+          python3 -c '
+          p = "android/build.gradle"
+          s = open(p, encoding="utf-8").read()
+          if "kotlin-gradle-plugin" not in s:
+              s = s.replace(
+                  "dependencies {",
+                  "dependencies {\n        classpath \"org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.24\"",
+                  1
+              )
+          open(p, "w", encoding="utf-8").write(s)
+          '
+
           SECRET_VAL="${{ secrets.ANDROID_KEYSTORE_BASE64 }}"
           if [ -z "$SECRET_VAL" ]; then
             SECRET_VAL="abo-hudhaifa-fixed-keystore-key-2026-v1"
@@ -76,14 +88,6 @@ jobs:
                 keyAlias "androiddebugkey"
                 keyPassword "$PASS"
               }
-            }
-          }
-
-          configurations.all {
-            resolutionStrategy {
-              force 'org.jetbrains.kotlin:kotlin-stdlib:1.8.22'
-              force 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22'
-              force 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22'
             }
           }
           EOF
