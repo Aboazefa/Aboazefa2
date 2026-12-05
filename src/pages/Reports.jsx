@@ -121,36 +121,65 @@ export default function Reports() {
     }
   }
 
-  async function handleDownloadPdf() {
+   async function handleDownloadPdf() {
     if (!reportRef.current || !reportModal || savingPdf) return
     setSavingPdf(true)
     const fileName = `جرد-${reportModal.day}.pdf`
     try {
       const pdfBlob = await createPdfBlobFromElement(reportRef.current)
+      const cap = typeof window !== 'undefined' ? window.Capacitor : null
 
-      const dataUrl = await new Promise((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onloadend = () => resolve(String(reader.result || ''))
-        reader.onerror = () => reject(new Error('تعذّر قراءة ملف PDF'))
-        reader.readAsDataURL(pdfBlob)
-      })
+      if (cap?.isNativePlatform?.()) {
+        const base64Data = await new Promise((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onloadend = () => {
+            const res = String(reader.result || '')
+            resolve(res.includes(',') ? res.split(',')[1] : res)
+          }
+          reader.onerror = () => reject(new Error('تعذّر قراءة ملف PDF'))
+          reader.readAsDataURL(pdfBlob)
+        })
 
-      if (dataUrl.startsWith('data:application/pdf')) {
-        const opened = window.open(dataUrl, '_blank', 'noopener,noreferrer')
-        if (opened) {
-          toast('تم فتح ملف PDF — احفظه من القائمة أو المشاركة')
-          return
+        const { Filesystem, Directory } = await import('@capacitor/filesystem')
+        const saved = await Filesystem.writeFile({
+          path: fileName,
+          data: base64Data,
+          directory: Directory.Documents,
+        })
+
+        try {
+          const { Share } = await import('@capacitor/share')
+          await Share.share({
+            title: fileName,
+            url: saved.uri,
+            dialogTitle: 'حفظ أو مشاركة ملف PDF',
+          })
+        } catch (shareErr) {
+          if (shareErr?.name !== 'AbortError') {
+            toast(`تم حفظ ${fileName} في المستندات`)
+          }
         }
+        return
       }
 
-      window.print()
-      toast('اختر «حفظ كـ PDF» لحفظ التقرير على الهاتف')
+      const url = URL.createObjectURL(pdfBlob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = fileName
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 15000)
+      toast('تم تنزيل ملف PDF')
     } catch (err) {
-      toast(err?.message || String(err) || 'تعذّر إنشاء ملف PDF', 'error')
+      if (err?.name !== 'AbortError') {
+        toast(err?.message || String(err) || 'تعذّر إنشاء ملف PDF', 'error')
+      }
     } finally {
       setSavingPdf(false)
     }
     }
+  
   
   
 
