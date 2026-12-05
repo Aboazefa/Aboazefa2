@@ -33,38 +33,59 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Prepare fixed debug keystore from secret
+      - name: Prepare fixed debug keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS_SECRET: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           mkdir -p ~/.android .keystore
-          SECRET_VAL="${{ secrets.ANDROID_KEYSTORE_BASE64 }}"
-          if [ -z "$SECRET_VAL" ]; then
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > .keystore/debug.keystore
+            if [ -n "$KEYSTORE_PASS_SECRET" ]; then
+              PASS="$KEYSTORE_PASS_SECRET"
+            else
+              PASS=$(printf "%s" "$KEYSTORE_B64" | sha256sum | cut -c1-16)
+            fi
+          else
             SECRET_VAL="abo-hudhaifa-fixed-keystore-key-2026-v1"
+            PASS=$(printf "%s" "$SECRET_VAL" | sha256sum | cut -c1-16)
+            keytool -genkeypair \
+              -keystore .keystore/debug.keystore \
+              -storepass "$PASS" \
+              -alias androiddebugkey \
+              -keypass "$PASS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Abo Hudhaifa, OU=App, O=AboHudhaifa, L=Hama, S=Hama, C=SY"
           fi
-          PASS=$(printf "%s" "$SECRET_VAL" | sha256sum | cut -c1-16)
-          keytool -genkeypair \
-            -keystore .keystore/debug.keystore \
-            -storepass "$PASS" \
-            -alias androiddebugkey \
-            -keypass "$PASS" \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Abo Hudhaifa, OU=App, O=AboHudhaifa, L=Hama, S=Hama, C=SY"
           cp .keystore/debug.keystore ~/.android/debug.keystore
+          echo "KEYSTORE_PASS=$PASS" >> "$GITHUB_ENV"
 
       - name: Add Capacitor and build Debug APK
+        env:
+          NEXT_VERSION_CODE: ${{ github.run_number }}
         run: |
           npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/filesystem@7 @capacitor/share@7
           npx cap init "Abo Hudhaifa" "com.abohudhaifa.app" --web-dir dist || true
           npx cap add android || true
           npx cap sync android
 
-          SECRET_VAL="${{ secrets.ANDROID_KEYSTORE_BASE64 }}"
-          if [ -z "$SECRET_VAL" ]; then
-            SECRET_VAL="abo-hudhaifa-fixed-keystore-key-2026-v1"
-          fi
-          PASS=$(printf "%s" "$SECRET_VAL" | sha256sum | cut -c1-16)
+          PASS="${KEYSTORE_PASS}"
           KS_PATH="$(pwd)/.keystore/debug.keystore"
+          VCODE="${NEXT_VERSION_CODE:-1}"
+
+          python3 -c '
+          import os, re
+          p = "android/app/build.gradle"
+          s = open(p, encoding="utf-8").read()
+          vcode = os.environ.get("VCODE", "1")
+          if re.search(r"\bversionCode\b\s+\d+", s):
+              s = re.sub(r"(\bversionCode\b\s+)\d+", rf"\g<1>{vcode}", s, count=1)
+          else:
+              s = re.sub(r"(defaultConfig\s*\{)", rf"\1\n        versionCode {vcode}", s, count=1)
+          open(p, "w", encoding="utf-8").write(s)
+          ' VCODE="$VCODE"
 
           cat <<EOF >> android/app/build.gradle
 
