@@ -54,23 +54,10 @@ jobs:
 
       - name: Add Capacitor and build Debug APK
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/filesystem @capacitor/share
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/filesystem@7 @capacitor/share@7
           npx cap init "Abo Hudhaifa" "com.abohudhaifa.app" --web-dir dist || true
           npx cap add android || true
           npx cap sync android
-
-          python3 -c '
-          import re
-          p = "android/build.gradle"
-          s = open(p, encoding="utf-8").read()
-          cp_line = "        classpath \"org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.21\""
-          s = re.sub(r".*kotlin-gradle-plugin.*\n?", "", s)
-          if "buildscript" in s and "dependencies {" in s:
-              s = s.replace("dependencies {", "dependencies {\n" + cp_line, 1)
-          else:
-              s = "buildscript {\n    repositories {\n        google()\n        mavenCentral()\n    }\n    dependencies {\n" + cp_line + "\n    }\n}\n" + s
-          open(p, "w", encoding="utf-8").write(s)
-          '
 
           SECRET_VAL="${{ secrets.ANDROID_KEYSTORE_BASE64 }}"
           if [ -z "$SECRET_VAL" ]; then
