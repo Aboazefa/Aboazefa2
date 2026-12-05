@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  FileText, FileSpreadsheet, Mail, Clock, CheckCircle2, Loader2, Send, AlertTriangle,
+  FileText,
+  FileSpreadsheet,
+  Mail,
+  Clock,
+  CheckCircle2,
+  Loader2,
+  Send,
+  AlertTriangle,
+  Download,
+  X,
 } from 'lucide-react'
 import Chart from '../components/Chart'
 import { db } from '../lib/db'
@@ -13,7 +22,12 @@ import { auth } from '../lib/auth'
 import { createPdfBlobFromElement } from '../lib/pdfReport'
 import { toast } from '../components/Toast'
 import {
-  MOVE_TYPES, fmtDate, fmtNum, fmtTime, monthStartStr, todayStr,
+  MOVE_TYPES,
+  fmtDate,
+  fmtNum,
+  fmtTime,
+  monthStartStr,
+  todayStr,
 } from '../utils'
 
 const PERIODS = [
@@ -55,7 +69,13 @@ export default function Reports() {
       db.sum('movements', 'qty', { ...filters, type: 'return' }),
       db.sum('movements', 'qty', { ...filters, type: 'issue' }),
       db.count('movements', filters),
-      db.groupBy('movements', 'productName', { agg: 'sum', field: 'qty', filters: { ...filters, type: 'out' }, order: '-value', limit: 6 }),
+      db.groupBy('movements', 'productName', {
+        agg: 'sum',
+        field: 'qty',
+        filters: { ...filters, type: 'out' },
+        order: '-value',
+        limit: 6,
+      }),
     ])
       .then(([i, o, r, s, c, g]) => {
         if (!alive) return
@@ -276,7 +296,13 @@ export default function Reports() {
     setBusy('mail')
     try {
       if (settings?.jobId) await schedule.cancel(settings.jobId).catch(() => {})
-      const next = { ...(settings || {}), email: addr.trim() || settings?.email || '', time, jobId: '', enabled: false }
+      const next = {
+        ...(settings || {}),
+        email: addr.trim() || settings?.email || '',
+        time,
+        jobId: '',
+        enabled: false,
+      }
       await db.upsert('settings', next, SETTINGS_ID)
       setSettings(next)
       toast('أُوقف التقرير اليومي')
@@ -332,7 +358,6 @@ export default function Reports() {
           return
         }
 
-        // مسار احتياطي مضمون عبر فتح تطبيق البريد أو نسخ التقرير التجريبي
         try {
           if (navigator?.clipboard?.writeText) {
             await navigator.clipboard.writeText(`${subject}\n\n${body}`)
@@ -445,11 +470,11 @@ export default function Reports() {
             value={pdfDay}
             onChange={(e) => setPdfDay(e.target.value || todayStr())}
           />
-          <button className="btn btn-primary flex-1" onClick={onDailyPdf} disabled={busy === 'pdf'}>
+          <button type="button" className="btn btn-primary flex-1" onClick={onDailyPdf} disabled={busy === 'pdf'}>
             {busy === 'pdf' ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}
-            تنزيل تقرير {pdfDay === todayStr() ? 'اليوم' : fmtDate(pdfDay + 'T00:00:00')}
+            تجهيز تقرير {pdfDay === todayStr() ? 'اليوم' : fmtDate(pdfDay + 'T00:00:00')}
           </button>
-          <button className="btn btn-ghost flex-1" onClick={onExcel} disabled={busy === 'xlsx'}>
+          <button type="button" className="btn btn-ghost flex-1" onClick={onExcel} disabled={busy === 'xlsx'}>
             {busy === 'xlsx' ? <Loader2 size={16} className="animate-spin" /> : <FileSpreadsheet size={16} />}
             تصدير إكسل
           </button>
@@ -498,17 +523,17 @@ export default function Reports() {
               </div>
             </div>
             <div className="mt-2.5 flex flex-col sm:flex-row gap-2">
-              <button className="btn btn-primary flex-1" onClick={enableDaily} disabled={busy === 'mail'}>
+              <button type="button" className="btn btn-primary flex-1" onClick={enableDaily} disabled={busy === 'mail'}>
                 {busy === 'mail' ? <Loader2 size={16} className="animate-spin" /> : <Mail size={16} />}
                 {settings?.enabled ? 'تحديث التقرير اليومي' : 'تفعيل التقرير اليومي'}
               </button>
               {settings?.enabled ? (
-                <button className="btn btn-ghost" onClick={disableDaily} disabled={busy === 'mail'}>
+                <button type="button" className="btn btn-ghost" onClick={disableDaily} disabled={busy === 'mail'}>
                   <AlertTriangle size={15} />
                   إيقاف
                 </button>
               ) : null}
-              <button className="btn btn-ghost" onClick={sendTest} disabled={busy === 'test'}>
+              <button type="button" className="btn btn-ghost" onClick={sendTest} disabled={busy === 'test'}>
                 {busy === 'test' ? <Loader2 size={16} className="animate-spin" /> : <Send size={15} />}
                 إرسال تجربة
               </button>
@@ -516,6 +541,142 @@ export default function Reports() {
           </>
         )}
       </div>
+
+      {reportModal ? (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs grid place-items-center p-3 sm:p-5 overflow-y-auto"
+          onClick={() => !savingPdf && setReportModal(null)}
+        >
+          <div
+            className="card w-full max-w-2xl p-4 sm:p-5 text-primary rise my-auto space-y-4 max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-primary/10 shrink-0">
+              <div>
+                <h3 className="font-display font-bold text-[16px]">
+                  معاينة الجرد اليومي — {fmtDate(reportModal.day + 'T00:00:00')}
+                </h3>
+                <p className="text-[11.5px] text-primary/50">
+                  {fmtNum(reportModal.rows.length)} حركة · {fmtNum(reportModal.prods.length)} صنف
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="إغلاق"
+                onClick={() => !savingPdf && setReportModal(null)}
+                className="w-8 h-8 rounded-lg grid place-items-center text-primary/60 hover:bg-primary/8"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto flex-1 rounded-xl border border-primary/10 bg-white p-3 sm:p-4">
+              <div ref={reportRef} dir="rtl" className="bg-white text-[#111111] space-y-4 p-2">
+                <div className="border-b border-gray-200 pb-2.5 flex items-center justify-between gap-2">
+                  <div>
+                    <h4 className="font-display font-extrabold text-[17px] text-[#0f4c43]">
+                      تقرير الجرد اليومي — رفّ المخزون
+                    </h4>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      التاريخ: {fmtDate(reportModal.day + 'T00:00:00')} ({reportModal.day})
+                    </p>
+                  </div>
+                  <div className="text-left text-xs text-gray-600 num">
+                    صافي الحركة: <strong className="text-[#0f4c43]">{fmtNum(reportModal.net)}</strong>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-4 gap-2 text-center text-xs">
+                  <div className="rounded-lg border border-gray-200 p-2">
+                    <p className="text-gray-500 text-[10.5px]">وارد</p>
+                    <p className="num font-bold text-[#1f7a5c] text-sm mt-0.5">{fmtNum(reportModal.sumIn)}</p>
+                  </div>
+                  <div className="rounded-lg border border-gray-200 p-2">
+                    <p className="text-gray-500 text-[10.5px]">صادر</p>
+                    <p className="num font-bold text-[#b4622a] text-sm mt-0.5">{fmtNum(reportModal.sumOut)}</p>
+                  </div>
+                  <div className="rounded-lg border border-gray-200 p-2">
+                    <p className="text-gray-500 text-[10.5px]">مرتجع</p>
+                    <p className="num font-bold text-[#2f6f8f] text-sm mt-0.5">{fmtNum(reportModal.sumRet)}</p>
+                  </div>
+                  <div className="rounded-lg border border-gray-200 p-2">
+                    <p className="text-gray-500 text-[10.5px]">صرف صيانة</p>
+                    <p className="num font-bold text-[#6b4b8a] text-sm mt-0.5">{fmtNum(reportModal.sumIssue)}</p>
+                  </div>
+                </div>
+
+                <div>
+                  <h5 className="font-bold text-xs text-[#0f4c43] mb-1.5">
+                    حركات اليوم ({fmtNum(reportModal.rows.length)})
+                  </h5>
+                  {reportModal.rows.length === 0 ? (
+                    <p className="text-xs text-gray-400 py-2">لا توجد حركات مسجّلة في هذا اليوم.</p>
+                  ) : (
+                    <div className="divide-y divide-gray-100 border border-gray-200 rounded-lg overflow-hidden text-xs">
+                      {reportModal.rows.map((r, idx) => (
+                        <div key={r.id || idx} className="px-2.5 py-2 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-gray-900 truncate">
+                              {r.productName || 'منتج'} ·{' '}
+                              <span className="text-[#0f4c43]">{MOVE_TYPES[r.type]?.label || r.type || 'حركة'}</span>
+                            </p>
+                            <p className="text-[10.5px] text-gray-500 truncate">
+                              {fmtTime(r.at || r.createdAt)}
+                              {r.note ? ` · ${r.note}` : ''}
+                            </p>
+                          </div>
+                          <div className="text-left shrink-0 num">
+                            <p className="font-bold text-gray-900">
+                              {fmtNum(r.qty)} {r.unit || ''}
+                            </p>
+                            <p className="text-[10px] text-gray-400">الرصيد {fmtNum(r.after)}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <h5 className="font-bold text-xs text-[#0f4c43] mb-1.5">
+                    أرصدة الأصناف ({fmtNum(reportModal.prods.length)})
+                  </h5>
+                  <div className="divide-y divide-gray-100 border border-gray-200 rounded-lg overflow-hidden text-xs">
+                    {reportModal.prods.map((p, idx) => (
+                      <div key={p.id || idx} className="px-2.5 py-1.5 flex items-center justify-between gap-2">
+                        <span className="font-medium text-gray-800 truncate">{p.name}</span>
+                        <span className="num font-bold text-gray-900 shrink-0">
+                          {fmtNum(p.qty)} {p.unit || ''}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-primary/10 flex items-center justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => !savingPdf && setReportModal(null)}
+                disabled={savingPdf}
+              >
+                إغلاق
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleDownloadPdf}
+                disabled={savingPdf}
+              >
+                {savingPdf ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+                {savingPdf ? 'جارٍ إنشاء PDF…' : 'تنزيل ملف PDF'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }
