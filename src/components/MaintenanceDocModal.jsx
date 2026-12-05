@@ -1,10 +1,9 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Calendar, CheckCircle2, Download, Loader2, PlusCircle, RotateCcw, Unlock, Wrench } from 'lucide-react'
 import Modal from './Modal'
 import CloseDocModal from './CloseDocModal'
 import { db } from '../lib/db'
-import { docs as docsLib } from '../lib/docs'
-import { download } from '../lib/download'
+import { createPdfBlobFromElement } from '../lib/pdfReport'
 import { toast } from './Toast'
 import { fmtDate, fmtNum, num } from '../utils'
 
@@ -18,6 +17,7 @@ export default function MaintenanceDocModal({ open, onClose, doc, onReturn, onAd
   const [busy, setBusy] = useState(false)
   const [closeOpen, setCloseOpen] = useState(false)
   const [reopening, setReopening] = useState(false)
+  const printRef = useRef(null)
 
   if (!open || !doc) return null
   const lines = doc.lines || []
@@ -46,91 +46,29 @@ export default function MaintenanceDocModal({ open, onClose, doc, onReturn, onAd
       : []
 
   async function makePdf() {
+    if (!printRef.current || busy) return
     setBusy(true)
     try {
-      const statusText = doc.status === 'closed' ? 'مكتملة' : st.label
-      const withdrawalRows = withdrawals.flatMap((w) =>
-        (w.items || []).map((it) => ({
-          date: w.date ? fmtDate(`${w.date}T00:00:00`) : '—',
-          name: it.productName || 'منتج',
-          qty: `${fmtNum(num(it.qty))} ${it.unit || ''}`.trim(),
-          note: w.note || '—',
-        }))
-      )
-
-      const file = await docsLib.pdf({
-        dir: 'rtl',
-        title: `فاتورة صرف مكتملة ${doc.docNo || ''}`,
-        pages: [
-          {
-            sections: [
-              {
-                type: 'cover',
-                title: 'فاتورة صيانة ومرتجع (مكتملة)',
-                subtitle: `${doc.party || 'قسم الصيانة'} — ${fmtDate((doc.date || '') + 'T00:00:00')}`,
-                meta: [
-                  { label: 'رقم الفاتورة', value: String(doc.docNo || '—') },
-                  { label: 'حالة الفاتورة', value: statusText },
-                  { label: 'عدد الأصناف', value: String(lines.length) },
-                ],
-              },
-              { type: 'heading', text: 'تفاصيل الأصناف والمرتجع' },
-              {
-                type: 'table',
-                columns: [
-                  { header: 'الصنف', key: 'name' },
-                  { header: 'المصروف', key: 'qty', align: 'right' },
-                  { header: 'الوحدة', key: 'unit' },
-                  { header: 'المرتجع', key: 'ret', align: 'right' },
-                  { header: 'المستهلك / المتبقي', key: 'remain', align: 'right' },
-                ],
-                rows: lines.map((l) => ({
-                  name: l.productName || '',
-                  qty: num(l.qty),
-                  unit: l.unit || '',
-                  ret: num(l.returned),
-                  remain: Math.max(0, num(l.qty) - num(l.returned)),
-                })),
-              },
-              ...(withdrawalRows.length
-                ? [
-                    { type: 'heading', text: 'سجل السحوبات بالتواريخ' },
-                    {
-                      type: 'table',
-                      columns: [
-                        { header: 'التاريخ', key: 'date' },
-                        { header: 'الصنف', key: 'name' },
-                        { header: 'الكمية', key: 'qty', align: 'right' },
-                        { header: 'ملاحظة الدفعة', key: 'note' },
-                      ],
-                      rows: withdrawalRows,
-                    },
-                  ]
-                : []),
-              { type: 'heading', text: 'ملخص الفاتورة' },
-              {
-                type: 'table',
-                columns: [
-                  { header: 'البند', key: 'k' },
-                  { header: 'القيمة', key: 'v', align: 'left' },
-                ],
-                rows: [
-                  { k: 'حالة الفاتورة', v: statusText },
-                  { k: 'إجمالي القطع المصروفة', v: fmtNum(totalQty) },
-                  { k: 'إجمالي المرتجع للمخزن', v: fmtNum(returnedQty) },
-                  { k: 'المستهلك / المتبقي في التركيب', v: fmtNum(remaining) },
-                ],
-              },
-              ...(doc.closeNote ? [{ type: 'paragraph', text: `ملاحظة الإغلاق: ${doc.closeNote}` }] : []),
-              ...(doc.note ? [{ type: 'paragraph', text: `ملاحظة: ${doc.note}` }] : []),
-            ],
-          },
-        ],
+      const pdfBlob = await createPdfBlobFromElement(printRef.current)
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onloadend = () => resolve(String(reader.result || ''))
+        reader.onerror = () => reject(new Error('تعذّر قراءة ملف PDF'))
+        reader.readAsDataURL(pdfBlob)
       })
-      await download.saveFile(file, `فاتورة-مكتملة-${doc.docNo || 'صيانة'}.pdf`)
-      toast('تم تنزيل ملف الفاتورة PDF')
+
+      const fileName = `فاتورة-${doc.docNo || 'صيانة'}.pdf`
+      const a = document.createElement('a')
+      a.href = dataUrl
+      a.download = fileName
+      a.rel = 'noopener'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+
+      toast('تم إرسال أمر تنزيل الفاتورة PDF')
     } catch (e) {
-      toast(e?.say || 'تعذّر إنشاء الملف', 'error')
+      toast(e?.message || e?.say || 'تعذّر إنشاء الملف', 'error')
     } finally {
       setBusy(false)
     }
@@ -205,18 +143,23 @@ export default function MaintenanceDocModal({ open, onClose, doc, onReturn, onAd
           </div>
         }
       >
-        <div className="space-y-3">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span
-              className="rounded-full px-2.5 py-1 text-[11px] font-bold"
-              style={{ color: st.color, backgroundColor: st.bg }}
-            >
-              {st.label}
-            </span>
-            <span className="text-[11.5px] text-primary/50 num">{fmtDate((doc.date || '') + 'T00:00:00')}</span>
-            <span className="text-[11.5px] text-primary/50">
-              {lines.length} صنف · {fmtNum(totalQty)} قطعة
-            </span>
+        <div ref={printRef} className="space-y-3 bg-white p-1">
+          <div className="border-b border-primary/10 pb-2">
+            <p className="font-display font-extrabold text-[16px] text-primary">
+              فاتورة {doc.docNo || ''} — {doc.party || 'قسم الصيانة'}
+            </p>
+            <div className="mt-1 flex items-center gap-2 flex-wrap">
+              <span
+                className="rounded-full px-2.5 py-1 text-[11px] font-bold"
+                style={{ color: st.color, backgroundColor: st.bg }}
+              >
+                {st.label}
+              </span>
+              <span className="text-[11.5px] text-primary/50 num">{fmtDate((doc.date || '') + 'T00:00:00')}</span>
+              <span className="text-[11.5px] text-primary/50">
+                {lines.length} صنف · {fmtNum(totalQty)} قطعة
+              </span>
+            </div>
           </div>
 
           <div className="grid grid-cols-3 gap-2">
