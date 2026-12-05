@@ -1,11 +1,24 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, ClipboardCheck, Undo2, Plus, History, RotateCcw, Wrench } from 'lucide-react'
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  ClipboardCheck,
+  Plus,
+  History,
+  RotateCcw,
+  Wrench,
+  X,
+  FileText,
+  StickyNote,
+  Clock,
+  Layers,
+} from 'lucide-react'
 import { db } from '../lib/db'
 import { useLive } from '../lib/useLive'
 import MovementModal from '../components/MovementModal'
 import Confirm from '../components/Confirm'
 import { toast } from '../components/Toast'
-import { MOVE_TYPES, dayLabel, daysAgoStr, dirOf, fmtNum, fmtTime, num, todayStr } from '../utils'
+import { MOVE_TYPES, dayLabel, daysAgoStr, dirOf, fmtDate, fmtNum, fmtTime, num, todayStr } from '../utils'
 
 const ICONS = { in: ArrowDownLeft, out: ArrowUpRight, count: ClipboardCheck, return: RotateCcw, issue: Wrench }
 
@@ -27,6 +40,135 @@ function moveLine(m, doc) {
   return parts.join(' · ')
 }
 
+function MovementDetailsModal({ movement, doc, onClose, onRequestUndo }) {
+  if (!movement) return null
+
+  const t = MOVE_TYPES[movement.type] || MOVE_TYPES.in
+  const Icon = ICONS[movement.type] || ArrowDownLeft
+  const sign = dirOf(movement.type) === 1 ? '+' : dirOf(movement.type) === -1 ? '−' : '='
+  const rawDate = movement.at || movement.createdAt || ''
+  const party = String(movement.party || doc?.party || '').trim()
+  const docNo = String(movement.docNo || doc?.docNo || '').trim()
+  const note = String(movement.note || '').trim()
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs grid place-items-center p-4 overflow-y-auto"
+      onClick={onClose}
+    >
+      <div
+        className="card w-full max-w-md p-5 text-primary rise my-auto space-y-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 pb-3 border-b border-primary/10">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className="w-10 h-10 rounded-xl grid place-items-center shrink-0"
+              style={{ backgroundColor: t.bg, color: t.color }}
+            >
+              <Icon size={18} />
+            </span>
+            <div className="min-w-0">
+              <h2 className="font-display font-bold text-[16px] leading-snug break-words">
+                {movement.productName || 'منتج'}
+              </h2>
+              <p className="text-xs font-semibold mt-0.5" style={{ color: t.color }}>
+                {t.label || movement.type}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="إغلاق"
+            onClick={onClose}
+            className="w-8 h-8 rounded-lg grid place-items-center text-primary/60 hover:bg-primary/8 shrink-0"
+          >
+            <X size={17} />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          <div className="rounded-xl bg-primary/5 border border-primary/10 p-2.5 text-center">
+            <p className="text-[10.5px] text-primary/50">الكمية</p>
+            <p className="num font-display font-extrabold text-[16px] mt-0.5" style={{ color: t.color }}>
+              {sign}{fmtNum(movement.qty)}
+            </p>
+            <p className="text-[10.5px] text-primary/45">{movement.unit || ''}</p>
+          </div>
+          <div className="rounded-xl bg-primary/5 border border-primary/10 p-2.5 text-center">
+            <p className="text-[10.5px] text-primary/50">الرصيد قبل</p>
+            <p className="num font-display font-bold text-[16px] text-primary/80 mt-0.5">
+              {fmtNum(movement.before)}
+            </p>
+            <p className="text-[10.5px] text-primary/45">{movement.unit || ''}</p>
+          </div>
+          <div className="rounded-xl bg-primary/5 border border-primary/10 p-2.5 text-center">
+            <p className="text-[10.5px] text-primary/50">الرصيد بعد</p>
+            <p className="num font-display font-extrabold text-[16px] text-primary mt-0.5">
+              {fmtNum(movement.after)}
+            </p>
+            <p className="text-[10.5px] text-primary/45">{movement.unit || ''}</p>
+          </div>
+        </div>
+
+        <div className="space-y-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/10 px-3 py-2 bg-white/60">
+            <span className="flex items-center gap-1.5 text-primary/60">
+              <Clock size={14} /> التاريخ والوقت
+            </span>
+            <span className="num font-semibold text-primary">
+              {rawDate ? `${fmtDate(rawDate)} · ${fmtTime(rawDate)}` : '—'}
+            </span>
+          </div>
+
+          {party ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/10 px-3 py-2 bg-white/60">
+              <span className="flex items-center gap-1.5 text-primary/60">
+                <Layers size={14} /> الجهة / المستفيد
+              </span>
+              <span className="font-semibold text-primary">{party}</span>
+            </div>
+          ) : null}
+
+          {docNo ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/10 px-3 py-2 bg-white/60">
+              <span className="flex items-center gap-1.5 text-primary/60">
+                <FileText size={14} /> رقم الفاتورة
+              </span>
+              <span className="num font-semibold text-primary">{docNo}</span>
+            </div>
+          ) : null}
+
+          <div className="rounded-xl border border-primary/10 px-3 py-2.5 bg-white/60">
+            <p className="flex items-center gap-1.5 text-primary/60 mb-1">
+              <StickyNote size={14} /> الملاحظات
+            </p>
+            <p className="text-[12.5px] text-primary leading-relaxed whitespace-pre-wrap break-words">
+              {note || 'لا توجد ملاحظات مسجّلة على هذه الحركة.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-primary/10 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              onClose()
+              onRequestUndo(movement)
+            }}
+            className="btn btn-ghost text-xs text-[#b4622a]"
+          >
+            <RotateCcw size={14} /> تراجع عن الحركة
+          </button>
+          <button type="button" onClick={onClose} className="btn btn-primary text-xs">
+            إغلاق
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 const RANGES = [
   { key: 'today', label: 'اليوم' },
   { key: 'week', label: '٧ أيام' },
@@ -36,6 +178,7 @@ const RANGES = [
 export default function Movements() {
   const [range, setRange] = useState('today')
   const [modal, setModal] = useState({ open: false, type: 'in' })
+  const [selectedMove, setSelectedMove] = useState(null)
   const [undoTarget, setUndoTarget] = useState(null)
   const [undoing, setUndoing] = useState(false)
   const [sum, setSum] = useState({ inQty: 0, outQty: 0, count: 0 })
@@ -190,8 +333,21 @@ export default function Movements() {
                   const t = MOVE_TYPES[m.type] || MOVE_TYPES.in
                   const Icon = ICONS[m.type] || ArrowDownLeft
                   const sign = dirOf(m.type) === 1 ? '+' : dirOf(m.type) === -1 ? '−' : '='
+                  const linkedDoc = docMap.get(m.docId) || docMap.get(String(m.docNo || ''))
                   return (
-                    <div key={m.id} className="card card-hover p-3 flex items-center gap-3">
+                    <div
+                      key={m.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setSelectedMove(m)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          setSelectedMove(m)
+                        }
+                      }}
+                      className="card card-hover p-3 flex items-center gap-3 cursor-pointer"
+                    >
                       <span
                         className="w-9 h-9 rounded-xl grid place-items-center shrink-0"
                         style={{ backgroundColor: t.bg, color: t.color }}
@@ -201,7 +357,7 @@ export default function Movements() {
                       <div className="min-w-0 flex-1">
                         <p className="text-[13.5px] font-semibold text-primary truncate">{m.productName || 'منتج'}</p>
                         <p className="text-[11px] text-primary/50 leading-snug break-words">
-                          {moveLine(m, docMap.get(m.docId) || docMap.get(String(m.docNo || '')))}
+                          {moveLine(m, linkedDoc)}
                         </p>
                       </div>
                       <div className="text-left shrink-0">
@@ -212,7 +368,11 @@ export default function Movements() {
                         <p className="num text-[10px] text-primary/40">الرصيد {fmtNum(m.after)}</p>
                       </div>
                       <button
-                        onClick={() => setUndoTarget(m)}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setUndoTarget(m)
+                        }}
                         aria-label="تراجع"
                         className="w-9 h-9 grid place-items-center rounded-xl bg-primary/6 text-primary/50 shrink-0"
                       >
@@ -229,6 +389,13 @@ export default function Movements() {
           ) : null}
         </div>
       )}
+
+      <MovementDetailsModal
+        movement={selectedMove}
+        doc={selectedMove ? (docMap.get(selectedMove.docId) || docMap.get(String(selectedMove.docNo || ''))) : null}
+        onClose={() => setSelectedMove(null)}
+        onRequestUndo={(m) => setUndoTarget(m)}
+      />
 
       <MovementModal
         open={modal.open}
