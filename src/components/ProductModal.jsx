@@ -3,16 +3,44 @@ import { ScanLine, Wand2 } from 'lucide-react'
 import Modal from './Modal'
 import ScanModal from './ScanModal'
 import { db } from '../lib/db'
+import { useLive } from '../lib/useLive'
 import { toast } from './Toast'
 import { UNITS, fmtNum, generateBarcode, parseNum, todayStr } from '../utils'
 
+const SECTION_PRESETS = [
+  { key: 'pvc', label: 'PVC', prefix: 'PVC', category: 'PVC' },
+  { key: 'pumps', label: 'مضخات', prefix: 'PMP', category: 'مضخات' },
+  { key: 'others', label: 'باقي الأصناف', prefix: 'GEN', category: 'باقي الأصناف' },
+]
+
+function nextSequentialCode(products = [], prefix = 'PVC') {
+  const cleanPrefix = String(prefix || 'GEN').trim().toUpperCase()
+  let maxNum = 1000
+  const regex = new RegExp(`^${cleanPrefix}[-_]?(\\d+)$`, 'i')
+
+  for (const p of products || []) {
+    for (const candidate of [p?.barcode, p?.sku]) {
+      const s = String(candidate || '').trim()
+      const match = s.match(regex)
+      if (match) {
+        const n = Number(match[1])
+        if (Number.isFinite(n) && n > maxNum) maxNum = n
+      }
+    }
+  }
+
+  return `${cleanPrefix}-${maxNum + 1}`
+}
+
 export default function ProductModal({ open, onClose, product = null, presetBarcode = '', onRequestDelete = null }) {
+  const { data: allProducts } = useLive('products')
   const editing = Boolean(product?.id)
   const [name, setName] = useState('')
   const [sku, setSku] = useState('')
   const [barcode, setBarcode] = useState('')
   const [scanOpen, setScanOpen] = useState(false)
   const [category, setCategory] = useState('')
+  const [activeSection, setActiveSection] = useState('')
   const [unit, setUnit] = useState('قطعة')
   const [unitsPerCarton, setUnitsPerCarton] = useState('')
   const [qty, setQty] = useState('')
@@ -28,6 +56,7 @@ export default function ProductModal({ open, onClose, product = null, presetBarc
     setBarcode(product?.barcode || presetBarcode || '')
     setScanOpen(false)
     setCategory(product?.category || '')
+    setActiveSection('')
     setUnit(product?.unit || 'قطعة')
     const existingCarton =
       product?.unitsPerCarton ??
@@ -42,6 +71,21 @@ export default function ProductModal({ open, onClose, product = null, presetBarc
     setError('')
     setSaving(false)
   }, [open, product, editing, presetBarcode])
+
+  function chooseSection(preset) {
+    setActiveSection(preset.key)
+    setCategory(preset.category)
+
+    const currentCode = String(barcode || '').trim()
+    const isGeneratedPrefix = /^(PVC|PMP|PUMP|GEN)[-_]?\d+$/i.test(currentCode)
+    if (!currentCode || isGeneratedPrefix) {
+      const nextCode = nextSequentialCode(allProducts, preset.prefix)
+      setBarcode(nextCode)
+      if (!String(sku || '').trim() || isGeneratedPrefix) {
+        setSku(nextCode)
+      }
+    }
+  }
 
   async function save() {
     setError('')
@@ -109,7 +153,27 @@ export default function ProductModal({ open, onClose, product = null, presetBarc
       <div className="space-y-3.5">
         <div>
           <label className="label">اسم المنتج *</label>
-          <input className="field" placeholder="مثال: أرز بسمتي ٥ كجم" value={name} onChange={(e) => setName(e.target.value)} />
+          <input className="field" placeholder="مثال: كوع ٣٢ مم" value={name} onChange={(e) => setName(e.target.value)} />
+        </div>
+
+        <div>
+          <label className="label">اختيار سريع للقسم والكود التسلسلي (تجريبي)</label>
+          <div className="flex gap-1.5 flex-wrap">
+            {SECTION_PRESETS.map((preset) => (
+              <button
+                key={preset.key}
+                type="button"
+                onClick={() => chooseSection(preset)}
+                className={`rounded-full px-3 py-1.5 text-[12px] font-semibold border transition ${
+                  activeSection === preset.key
+                    ? 'bg-primary text-white border-transparent'
+                    : 'bg-white text-primary/70 border-primary/15 hover:border-primary/30'
+                }`}
+              >
+                {preset.label} ({preset.prefix}-…)
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -119,7 +183,7 @@ export default function ProductModal({ open, onClose, product = null, presetBarc
           </div>
           <div>
             <label className="label">التصنيف</label>
-            <input className="field" placeholder="مواد غذائية…" value={category} onChange={(e) => setCategory(e.target.value)} />
+            <input className="field" placeholder="PVC / مضخات / باقي…" value={category} onChange={(e) => setCategory(e.target.value)} />
           </div>
         </div>
 
@@ -129,7 +193,7 @@ export default function ProductModal({ open, onClose, product = null, presetBarc
             <input
               className="field num flex-1"
               dir="ltr"
-              placeholder="امسح أو ولّد باركود"
+              placeholder="مثال: PVC-1001 أو امسح/ولّد"
               value={barcode}
               onChange={(e) => setBarcode(e.target.value)}
             />
@@ -145,7 +209,7 @@ export default function ProductModal({ open, onClose, product = null, presetBarc
               <Wand2 size={16} />
             </button>
           </div>
-          <p className="text-[11px] text-primary/40 mt-1">توليده هنا يتيح طباعة ملصق ومسحه بالكاميرا عند السحب.</p>
+          <p className="text-[11px] text-primary/40 mt-1">اختيار القسم يولّد كوداً متسلسلاً تلقائياً، ويمكنك تعديله أو توليد باركود عشوائي.</p>
         </div>
 
         <div>
