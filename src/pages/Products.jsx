@@ -39,6 +39,67 @@ const FILTERS = [
   { key: 'out', label: 'منتهي' },
 ]
 
+const SECTION_FILTERS = [
+  { key: 'all', label: 'كل الأقسام' },
+  { key: 'pvc', label: 'PVC' },
+  { key: 'pumps', label: 'مضخات' },
+  { key: 'others', label: 'باقي الأصناف' },
+]
+
+function detectSection(product) {
+  const code = String(product?.barcode || product?.sku || '').trim().toUpperCase()
+  const cat = String(product?.category || '').trim().toLowerCase()
+  const name = String(product?.name || '').trim().toLowerCase()
+
+  if (
+    code.startsWith('PVC-') ||
+    code.startsWith('PVC_') ||
+    cat.includes('pvc') ||
+    cat.includes('بي في سي') ||
+    cat.includes('بي فى سي') ||
+    name.includes('pvc')
+  ) {
+    return 'pvc'
+  }
+
+  if (
+    code.startsWith('PMP-') ||
+    code.startsWith('PUMP-') ||
+    code.startsWith('PMP_') ||
+    code.startsWith('PUMP_') ||
+    cat.includes('مضخ') ||
+    cat.includes('pump') ||
+    name.includes('مضخ') ||
+    name.includes('pump')
+  ) {
+    return 'pumps'
+  }
+
+  return 'others'
+}
+
+function sectionMeta(sectionKey) {
+  if (sectionKey === 'pvc') {
+    return {
+      key: 'pvc',
+      label: 'PVC',
+      badgeClass: 'bg-[#1b6ca8]/10 text-[#1b6ca8] border-[#1b6ca8]/20',
+    }
+  }
+  if (sectionKey === 'pumps') {
+    return {
+      key: 'pumps',
+      label: 'مضخات',
+      badgeClass: 'bg-[#0f766e]/10 text-[#0f766e] border-[#0f766e]/20',
+    }
+  }
+  return {
+    key: 'others',
+    label: 'باقي الأصناف',
+    badgeClass: 'bg-primary/7 text-primary/70 border-primary/12',
+  }
+}
+
 function cartonSizeOf(product) {
   const raw =
     product?.unitsPerCarton ??
@@ -110,6 +171,7 @@ function InventoryExportModal({ open, products, onClose }) {
         { header: '#', key: 'idx', align: 'center' },
         { header: 'اسم الصنف', key: 'name' },
         { header: 'الكود / الباركود', key: 'code' },
+        { header: 'القسم', key: 'section' },
         { header: 'التصنيف', key: 'category' },
         { header: 'الرصيد الحالي', key: 'qty', align: 'right' },
         { header: 'الوحدة', key: 'unit' },
@@ -129,10 +191,12 @@ function InventoryExportModal({ open, products, onClose }) {
         const q = qtyOf(p)
         const cSize = cartonSizeOf(p)
         const st = statusOf(p)
+        const sec = sectionMeta(detectSection(p))
         const row = {
           idx: i + 1,
           name: p.name || '',
           code: p.barcode || p.sku || '',
+          section: sec.label,
           category: p.category || '',
           qty: q,
           unit: unitOf(p),
@@ -324,6 +388,7 @@ function InventoryExportModal({ open, products, onClose }) {
                     const st = statusOf(p)
                     const cSize = cartonSizeOf(p)
                     const cartonsText = formatCartonsEquivalent(q, cSize)
+                    const sec = sectionMeta(detectSection(p))
                     return (
                       <tr
                         key={p.id || idx}
@@ -338,11 +403,9 @@ function InventoryExportModal({ open, products, onClose }) {
                         </td>
                         <td style={{ padding: '5px 7px', border: '1px solid #e2e5e3', fontWeight: 700 }}>
                           {p.name}
-                          {p.category ? (
-                            <span style={{ display: 'block', fontSize: '9.5px', fontWeight: 400, color: '#6b7280' }}>
-                              {p.category}
-                            </span>
-                          ) : null}
+                          <span style={{ display: 'block', fontSize: '9.5px', fontWeight: 400, color: '#6b7280' }}>
+                            {sec.label}{p.category ? ` · ${p.category}` : ''}
+                          </span>
                         </td>
                         <td style={{ padding: '5px 6px', border: '1px solid #e2e5e3', color: '#4b5563' }} className="num">
                           {p.barcode || p.sku || '—'}
@@ -412,6 +475,7 @@ function ProductDetailsModal({ product, onClose, onMove, onLabel, onEdit }) {
   if (!product) return null
 
   const st = statusOf(product)
+  const sec = sectionMeta(detectSection(product))
   const q = qtyOf(product)
   const m = minOf(product)
   const cSize = cartonSizeOf(product)
@@ -438,6 +502,9 @@ function ProductDetailsModal({ product, onClose, onMove, onLabel, onEdit }) {
                 style={{ color: st.color, backgroundColor: st.bg }}
               >
                 {st.label}
+              </span>
+              <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold border ${sec.badgeClass}`}>
+                {sec.label}
               </span>
             </div>
             <p className="mt-1 text-xs text-primary/50 num">
@@ -482,14 +549,14 @@ function ProductDetailsModal({ product, onClose, onMove, onLabel, onEdit }) {
         </div>
 
         <div className="space-y-2 text-xs">
-          {product.category ? (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/10 px-3 py-2 bg-white/60">
-              <span className="flex items-center gap-1.5 text-primary/60">
-                <Tag size={14} /> التصنيف
-              </span>
-              <span className="font-semibold text-primary">{product.category}</span>
-            </div>
-          ) : null}
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/10 px-3 py-2 bg-white/60">
+            <span className="flex items-center gap-1.5 text-primary/60">
+              <Tag size={14} /> القسم والتصنيف
+            </span>
+            <span className="font-semibold text-primary">
+              {sec.label}{product.category ? ` · ${product.category}` : ''}
+            </span>
+          </div>
 
           <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/10 px-3 py-2 bg-white/60">
             <span className="flex items-center gap-1.5 text-primary/60">
@@ -561,6 +628,7 @@ export default function Products() {
   const { data: products, loading } = useLive('products', { order: '-updatedAt' })
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
+  const [section, setSection] = useState('all')
   const [editing, setEditing] = useState(null)
   const [selectedProduct, setSelectedProduct] = useState(null)
   const [formOpen, setFormOpen] = useState(false)
@@ -573,6 +641,19 @@ export default function Products() {
   const [toDelete, setToDelete] = useState(null)
   const [deleting, setDeleting] = useState(false)
 
+  const sectionCounts = useMemo(() => {
+    let pvc = 0
+    let pumps = 0
+    let others = 0
+    for (const p of products) {
+      const s = detectSection(p)
+      if (s === 'pvc') pvc += 1
+      else if (s === 'pumps') pumps += 1
+      else others += 1
+    }
+    return { all: products.length, pvc, pumps, others }
+  }, [products])
+
   const counts = useMemo(() => {
     const low = products.filter((p) => qtyOf(p) > 0 && isLow(p)).length
     const out = products.filter((p) => qtyOf(p) <= 0).length
@@ -584,6 +665,7 @@ export default function Products() {
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase()
     return products
+      .filter((p) => (section === 'all' ? true : detectSection(p) === section))
       .filter((p) => (q ? `${p.name || ''} ${p.sku || ''} ${p.barcode || ''} ${p.category || ''}`.toLowerCase().includes(q) : true))
       .filter((p) => {
         if (filter === 'available') return qtyOf(p) > 0 && !isLow(p)
@@ -591,7 +673,7 @@ export default function Products() {
         if (filter === 'out') return qtyOf(p) <= 0
         return true
       })
-  }, [products, search, filter])
+  }, [products, search, filter, section])
 
   useEffect(() => {
     if (formOpen || move.open || importOpen) return
@@ -711,21 +793,39 @@ export default function Products() {
       </div>
 
       <div className="mt-4 flex items-center gap-1.5 overflow-x-auto pb-1">
+        {SECTION_FILTERS.map((s) => (
+          <button
+            key={s.key}
+            type="button"
+            onClick={() => setSection(s.key)}
+            className={`shrink-0 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold border transition ${
+              section === s.key
+                ? 'bg-primary text-white border-transparent shadow-md shadow-primary/25'
+                : 'bg-white/85 text-primary/65 border-primary/12 hover:border-primary/25 hover:text-primary'
+            }`}
+          >
+            {s.label} <span className="num opacity-75">{fmtNum(sectionCounts[s.key])}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-1">
         {FILTERS.map((f) => (
           <button
             key={f.key}
+            type="button"
             onClick={() => setFilter(f.key)}
-            className={`shrink-0 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold border transition ${
+            className={`shrink-0 rounded-full px-3 py-1 text-[12px] font-semibold border transition ${
               filter === f.key
-                ? 'bg-primary text-white border-transparent shadow-md shadow-primary/25'
-                : 'bg-white/80 text-primary/60 border-primary/10 hover:border-primary/25 hover:text-primary'
+                ? 'bg-primary/12 text-primary border-primary/25'
+                : 'bg-white/65 text-primary/55 border-primary/10 hover:border-primary/20 hover:text-primary'
             }`}
           >
             {f.label} <span className="num opacity-70">{fmtNum(counts[f.key])}</span>
           </button>
         ))}
         {counts.low + counts.out > 0 ? (
-          <span className="shrink-0 flex items-center gap-1 text-[11.5px] text-[#b4622a] bg-[#b4622a]/10 rounded-full px-2.5 py-1.5">
+          <span className="shrink-0 flex items-center gap-1 text-[11.5px] text-[#b4622a] bg-[#b4622a]/10 rounded-full px-2.5 py-1">
             <AlertTriangle size={12} /> {fmtNum(counts.low + counts.out)} تحتاج تزويد
           </span>
         ) : null}
@@ -753,6 +853,7 @@ export default function Products() {
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {shown.map((p) => {
             const st = statusOf(p)
+            const sec = sectionMeta(detectSection(p))
             const q = qtyOf(p)
             const m = minOf(p)
             const cSize = cartonSizeOf(p)
@@ -769,10 +870,15 @@ export default function Products() {
                     >
                       {p.name}
                     </button>
-                    <p className="mt-1 text-[11px] text-primary/45 truncate num">
-                      {p.barcode ? `باركود ${p.barcode}` : p.sku ? `كود ${p.sku}` : 'بدون باركود'}
-                      {p.category ? ` · ${p.category}` : ''}
-                    </p>
+                    <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold border ${sec.badgeClass}`}>
+                        {sec.label}
+                      </span>
+                      <span className="text-[11px] text-primary/45 truncate num">
+                        {p.barcode ? `باركود ${p.barcode}` : p.sku ? `كود ${p.sku}` : 'بدون باركود'}
+                        {p.category ? ` · ${p.category}` : ''}
+                      </span>
+                    </div>
                   </div>
                   <span
                     className="shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-bold"
