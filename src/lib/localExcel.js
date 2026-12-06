@@ -29,6 +29,54 @@ function buildSheetCsv(sheet) {
   return lines.join('\n')
 }
 
+export async function saveBlobFile(blob, fileName, mimeType = 'application/octet-stream') {
+  const safeName = String(fileName || 'download.bin').trim() || 'download.bin'
+  const effectiveMime = mimeType || blob?.type || 'application/octet-stream'
+
+  // 1) مشاركة الملف عبر النظام (مناسب جداً لأندرويد و WebView)
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof File === 'function') {
+    try {
+      const file = new File([blob], safeName, { type: effectiveMime })
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: safeName,
+          text: safeName,
+        })
+        return 'shared'
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return 'aborted'
+    }
+  }
+
+  // 2) تنزيل عبر Blob URL مؤقت (أكثر استقراراً من data: URL)
+  if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof document !== 'undefined') {
+    const url = URL.createObjectURL(blob)
+    try {
+      const a = document.createElement('a')
+      a.href = url
+      a.download = safeName
+      a.rel = 'noopener'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => {
+        try {
+          URL.revokeObjectURL(url)
+        } catch (_) {}
+      }, 4000)
+      return 'downloaded'
+    } catch (_) {
+      try {
+        URL.revokeObjectURL(url)
+      } catch (_) {}
+    }
+  }
+
+  throw new Error('تعذّر حفظ الرابط المباشر داخل التطبيق')
+}
+
 export async function downloadLocalExcel(sheets, fileName = 'report.csv') {
   const baseName = String(fileName || 'report')
     .replace(/\.(xlsx|xls|csv)$/i, '')
@@ -44,37 +92,5 @@ export async function downloadLocalExcel(sheets, fileName = 'report.csv') {
     type: 'text/csv;charset=utf-8;',
   })
 
-  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-    const file = new File([blob], safeName, {
-      type: 'text/csv',
-    })
-    try {
-      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          files: [file],
-          title: safeName,
-          text: safeName,
-        })
-        return 'shared'
-      }
-    } catch (err) {
-      if (err?.name === 'AbortError') return 'aborted'
-    }
-  }
-
-  const dataUrl = await new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onloadend = () => resolve(String(reader.result || ''))
-    reader.onerror = () => reject(new Error('تعذّر قراءة ملف الجدول'))
-    reader.readAsDataURL(blob)
-  })
-
-  const a = document.createElement('a')
-  a.href = dataUrl
-  a.download = safeName
-  a.rel = 'noopener'
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  return 'downloaded'
+  return saveBlobFile(blob, safeName, 'text/csv;charset=utf-8;')
 }
