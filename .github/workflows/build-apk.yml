@@ -147,8 +147,12 @@ jobs:
           import android.util.Base64;
           import android.webkit.PermissionRequest;
           import android.webkit.URLUtil;
+          import android.webkit.ValueCallback;
           import android.webkit.WebChromeClient;
+          import android.webkit.WebView;
           import android.widget.Toast;
+          import androidx.activity.result.ActivityResultLauncher;
+          import androidx.activity.result.contract.ActivityResultContracts;
           import androidx.core.app.ActivityCompat;
           import androidx.core.app.NotificationCompat;
           import androidx.core.content.ContextCompat;
@@ -164,6 +168,15 @@ jobs:
             private static final int CAMERA_PERMISSION_CODE = 1001;
             private static final String DOWNLOAD_CHANNEL_ID = "pdf_downloads_channel";
             private int notificationCounter = 2000;
+            private ValueCallback<Uri[]> filePathCallback;
+
+            private final ActivityResultLauncher<String> filePickerLauncher =
+                registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+                  if (filePathCallback != null) {
+                    filePathCallback.onReceiveValue(uri != null ? new Uri[]{uri} : null);
+                    filePathCallback = null;
+                  }
+                });
 
             @Override
             protected void onCreate(Bundle savedInstanceState) {
@@ -195,6 +208,32 @@ jobs:
                   @Override
                   public void onPermissionRequest(final PermissionRequest request) {
                     runOnUiThread(() -> request.grant(request.getResources()));
+                  }
+
+                  @Override
+                  public boolean onShowFileChooser(
+                      WebView webView,
+                      ValueCallback<Uri[]> callback,
+                      FileChooserParams fileChooserParams) {
+                    if (MainActivity.this.filePathCallback != null) {
+                      MainActivity.this.filePathCallback.onReceiveValue(null);
+                    }
+                    MainActivity.this.filePathCallback = callback;
+                    try {
+                      String acceptType = "*/*";
+                      if (fileChooserParams != null
+                          && fileChooserParams.getAcceptTypes() != null
+                          && fileChooserParams.getAcceptTypes().length > 0
+                          && fileChooserParams.getAcceptTypes()[0] != null
+                          && !fileChooserParams.getAcceptTypes()[0].trim().isEmpty()) {
+                        acceptType = fileChooserParams.getAcceptTypes()[0].trim();
+                      }
+                      filePickerLauncher.launch(acceptType);
+                      return true;
+                    } catch (Exception e) {
+                      MainActivity.this.filePathCallback = null;
+                      return false;
+                    }
                   }
                 });
 
