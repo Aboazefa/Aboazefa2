@@ -65,14 +65,29 @@ async function tryCapacitorNativeSave(blob, safeName) {
     recursive: true,
   })
 
-  if (Share && typeof Share.share === 'function' && written?.uri) {
-    await Share.share({
-      title: safeName,
-      text: safeName,
-      url: written.uri,
-      dialogTitle: safeName,
+  try {
+    await Filesystem.writeFile({
+      path: safeName,
+      data: base64Data,
+      directory: 'DOCUMENTS',
+      recursive: true,
     })
-    return 'shared'
+  } catch (_) {}
+
+  if (Share && typeof Share.share === 'function' && written?.uri) {
+    try {
+      await Share.share({
+        title: safeName,
+        text: safeName,
+        url: written.uri,
+        dialogTitle: safeName,
+      })
+      return 'shared'
+    } catch (err) {
+      const msg = String(err?.message || '').toLowerCase()
+      if (msg.includes('cancel') || msg.includes('abort')) return 'aborted'
+      return 'downloaded'
+    }
   }
 
   return 'downloaded'
