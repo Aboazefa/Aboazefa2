@@ -56,15 +56,20 @@ export default function MovementModal({ open, onClose, products = [], presetType
   const amount = parseNum(qty)
   const dir = dirOf(type)
   const after = dir === 0 ? amount : before + dir * amount
+  const exceedsStock = Boolean(selected) && qty.trim() !== '' && type !== 'count' && after < 0
 
   async function save() {
     setError('')
     if (!selected) { setError('اختر المنتج أولاً'); return }
     if (!qty.trim()) { setError('اكتب الكمية'); return }
-    if (amount < 0) { setError('الكمية يجب أن تكون صفراً أو أكثر'); return }
+    if (!Number.isFinite(amount) || amount < 0) { setError('الكمية يجب أن تكون صفراً أو أكثر'); return }
     if (type !== 'count' && amount <= 0) { setError('اكتب كمية أكبر من صفر'); return }
-    if (dir === -1 && amount > before) {
-      setError(`الكمية المطلوبة أكبر من الرصيد المتوفر (${fmtNum(before)} ${unitOf(selected)})`)
+    if (type !== 'count' && after < 0) {
+      setError(`الكمية المطلوبة أكبر من الرصيد المتوفر (${fmtNum(before)} ${unitOf(selected)}) — لا يُسمح بالرصيد السالب`)
+      return
+    }
+    if (type === 'count' && amount < 0) {
+      setError('الكمية الفعلية لا يمكن أن تكون بالسالب')
       return
     }
     if (type === 'count' && amount === before) { setError('الرصيد المطابق للجرد هو نفس الرصيد الحالي'); return }
@@ -74,7 +79,12 @@ export default function MovementModal({ open, onClose, products = [], presetType
       if (type === 'count') {
         await db.update('products', selected.id, { qty: amount })
       } else {
-        await db.increment('products', selected.id, 'qty', dir * amount)
+        const nextQty = before + dir * amount
+        if (nextQty < 0) {
+          setError(`الرصيد غير كافٍ (المتوفر ${fmtNum(before)} ${unitOf(selected)})`)
+          return
+        }
+        await db.update('products', selected.id, { qty: nextQty })
       }
       const signed = dir === 0 ? amount - before : dir * amount
       await db.insert('movements', {
@@ -114,7 +124,11 @@ export default function MovementModal({ open, onClose, products = [], presetType
       title="تسجيل حركة مخزون"
       subtitle="الكمية تتحدّث تلقائياً في المنتج"
       footer={
-        <button className="btn btn-primary w-full" onClick={save} disabled={saving || !products.length}>
+        <button
+          className="btn btn-primary w-full"
+          onClick={save}
+          disabled={saving || !products.length || exceedsStock}
+        >
           {saving ? 'جارٍ الحفظ…' : type === 'count' ? 'حفظ الجرد' : `تسجيل ${MOVE_TYPES[type].label}`}
         </button>
       }
@@ -130,7 +144,8 @@ export default function MovementModal({ open, onClose, products = [], presetType
               return (
                 <button
                   key={t.key}
-                  onClick={() => { setType(t.key); setQty('') }}
+                  type="button"
+                  onClick={() => { setType(t.key); setQty(''); setError('') }}
                   className={`flex flex-col items-center gap-1 rounded-2xl border py-2.5 text-[12.5px] font-semibold transition ${
                     active ? 'border-transparent text-white' : 'border-primary/12 text-primary/60 bg-white'
                   }`}
@@ -153,8 +168,9 @@ export default function MovementModal({ open, onClose, products = [], presetType
                 </p>
               </div>
               <button
+                type="button"
                 className="btn btn-ghost !min-h-0 !py-1.5 !px-3 !text-[12px]"
-                onClick={() => { setProductId(''); setSearch('') }}
+                onClick={() => { setProductId(''); setSearch(''); setError('') }}
               >
                 تغيير
               </button>
@@ -189,7 +205,8 @@ export default function MovementModal({ open, onClose, products = [], presetType
                   filtered.map((p) => (
                     <button
                       key={p.id}
-                      onClick={() => setProductId(p.id)}
+                      type="button"
+                      onClick={() => { setProductId(p.id); setError('') }}
                       className="w-full text-start px-3 py-2.5 hover:bg-primary/[0.04] flex items-center justify-between gap-3"
                     >
                       <span className="min-w-0">
@@ -219,7 +236,7 @@ export default function MovementModal({ open, onClose, products = [], presetType
                 inputMode="decimal"
                 placeholder="0"
                 value={qty}
-                onChange={(e) => setQty(e.target.value)}
+                onChange={(e) => { setQty(e.target.value); setError('') }}
               />
             </div>
             {type !== 'count' && (
@@ -227,14 +244,16 @@ export default function MovementModal({ open, onClose, products = [], presetType
                 {[1, 5, 10, 25, 50].map((n) => (
                   <button
                     key={n}
-                    onClick={() => setQty(String(parseNum(qty) + n))}
+                    type="button"
+                    onClick={() => { setQty(String(parseNum(qty) + n)); setError('') }}
                     className="btn btn-ghost !min-h-0 !py-1 !px-2.5 !text-[12px]"
                   >
                     +{n}
                   </button>
                 ))}
                 <button
-                  onClick={() => setQty('')}
+                  type="button"
+                  onClick={() => { setQty(''); setError('') }}
                   className="btn btn-ghost !min-h-0 !py-1 !px-2.5 !text-[12px]"
                 >
                   مسح
@@ -265,7 +284,11 @@ export default function MovementModal({ open, onClose, products = [], presetType
             />
           </div>
 
-          {error ? (
+          {exceedsStock ? (
+            <p className="text-[12.5px] font-semibold text-[#b3261e] bg-[#b3261e]/8 rounded-xl px-3 py-2">
+              الرصيد المتاح {fmtNum(before)} {unitOf(selected)} فقط — لا يمكن سحب أو خصم {fmtNum(amount)} {unitOf(selected)}.
+            </p>
+          ) : error ? (
             <p className="text-[12.5px] text-[#b3261e] bg-[#b3261e]/8 rounded-xl px-3 py-2">{error}</p>
           ) : null}
         </div>
