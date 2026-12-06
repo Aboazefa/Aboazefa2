@@ -99,7 +99,8 @@ export async function createPdfBlobFromElement(element) {
       return rect.height > 2 && rect.width > 2
     })
 
-    const targets = blocks.length > 0 ? blocks : [clone]
+    const isGrid = clone.style.display === 'grid' || element.style.display === 'grid'
+    const targets = !isGrid && blocks.length > 0 ? blocks : [clone]
     let currentYmm = marginY
     let isFirstPage = true
 
@@ -119,7 +120,6 @@ export async function createPdfBlobFromElement(element) {
           },
         })
       } catch (canvasErr) {
-        // إعادة المحاولة بدون عناصر SVG إن كان هناك عنصر SVG يسبب تعثراً في html2canvas
         canvas = await html2canvas(block, {
           scale: 1.5,
           useCORS: false,
