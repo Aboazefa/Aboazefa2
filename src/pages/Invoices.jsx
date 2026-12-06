@@ -9,6 +9,7 @@ import {
   X,
   CheckCircle2,
   Search,
+  Pencil,
 } from 'lucide-react'
 import { useLive } from '../lib/useLive'
 import { db } from '../lib/db'
@@ -33,7 +34,7 @@ function todayStr() {
     : new Date().toISOString().slice(0, 10)
 }
 
-function InvoicePreviewModal({ invoice, onClose }) {
+function InvoicePreviewModal({ invoice, onClose, onEditInvoice, onApproveDeduct, approving }) {
   const printRef = useRef(null)
   const [busy, setBusy] = useState(false)
 
@@ -42,6 +43,7 @@ function InvoicePreviewModal({ invoice, onClose }) {
   const items = Array.isArray(invoice.items) ? invoice.items : []
   const totalQty = items.reduce((sum, it) => sum + num(it.qty), 0)
   const titleText = String(invoice.invoiceTitle || '').trim() || 'فاتورة زبون'
+  const isDeducted = Boolean(invoice.deductedStock)
 
   async function handleDownloadPdf() {
     if (!printRef.current || busy) return
@@ -86,8 +88,19 @@ function InvoicePreviewModal({ invoice, onClose }) {
       >
         <div className="flex items-center justify-between gap-2 pb-3 border-b border-primary/10">
           <div>
-            <h2 className="font-display font-extrabold text-[17px]">{titleText}</h2>
-            <p className="text-xs text-primary/50">{invoice.customerName || 'زبون'}</p>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="font-display font-extrabold text-[17px]">{titleText}</h2>
+              {isDeducted ? (
+                <span className="rounded-full px-2 py-0.5 text-[10.5px] font-bold bg-[#1f7a5c]/12 text-[#1f7a5c]">
+                  مخصوم من المخزون
+                </span>
+              ) : (
+                <span className="rounded-full px-2 py-0.5 text-[10.5px] font-bold bg-[#b4622a]/12 text-[#b4622a]">
+                  بانتظار الاعتماد
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-primary/50 mt-0.5">{invoice.customerName || 'زبون'}</p>
           </div>
           <button
             type="button"
@@ -154,9 +167,32 @@ function InvoicePreviewModal({ invoice, onClose }) {
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-primary/10">
+          <button
+            type="button"
+            onClick={() => onEditInvoice?.(invoice)}
+            className="btn btn-ghost text-xs"
+          >
+            <Plus size={14} />
+            <span>إضافة منتج / تعديل</span>
+          </button>
+
+          {!isDeducted ? (
+            <button
+              type="button"
+              disabled={approving}
+              onClick={() => onApproveDeduct?.(invoice)}
+              className="btn text-xs text-white"
+              style={{ backgroundColor: '#b4622a' }}
+            >
+              {approving ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
+              <span>{approving ? 'جارٍ الاعتماد…' : 'اعتماد وخصم من المخزون'}</span>
+            </button>
+          ) : null}
+
           <button type="button" onClick={onClose} className="btn btn-ghost text-xs">
             إغلاق
           </button>
+
           <button
             type="button"
             disabled={busy}
@@ -179,8 +215,10 @@ export default function Invoices() {
 
   const [search, setSearch] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
-  const [selectedInvoice, setSelectedInvoice] = useState(null)
+  const [editingInvoice, setEditingInvoice] = useState(null)
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState('')
   const [saving, setSaving] = useState(false)
+  const [approvingId, setApprovingId] = useState('')
 
   const [invoiceTitle, setInvoiceTitle] = useState('')
   const [customerName, setCustomerName] = useState('')
@@ -191,13 +229,38 @@ export default function Invoices() {
     { productId: '', qty: '' },
   ])
 
+  const selectedInvoice = useMemo(
+    () => (invoices || []).find((inv) => inv.id === selectedInvoiceId) || null,
+    [invoices, selectedInvoiceId],
+  )
+
   function openNewInvoice() {
+    setEditingInvoice(null)
     setInvoiceTitle(nextInvoiceTitle(invoices))
     setCustomerName('')
     setDate(todayStr())
     setNote('')
     setDeductStock(true)
     setDraftItems([{ productId: products[0]?.id || '', qty: '' }])
+    setCreateOpen(true)
+  }
+
+  function openEditInvoice(inv) {
+    if (!inv) return
+    setSelectedInvoiceId('')
+    setEditingInvoice(inv)
+    setInvoiceTitle(String(inv.invoiceTitle || nextInvoiceTitle(invoices)))
+    setCustomerName(String(inv.customerName || ''))
+    setDate(String(inv.date || todayStr()))
+    setNote(String(inv.note || ''))
+    setDeductStock(Boolean(inv.deductedStock))
+    const rows = Array.isArray(inv.items) && inv.items.length
+      ? inv.items.map((it) => ({
+          productId: it.productId || '',
+          qty: String(num(it.qty)),
+        }))
+      : [{ productId: products[0]?.id || '', qty: '' }]
+    setDraftItems(rows)
     setCreateOpen(true)
   }
 
@@ -247,13 +310,100 @@ export default function Invoices() {
 
   const hasStockConflict = useMemo(() => {
     if (!deductStock) return false
+    const prevDeducted = Boolean(editingInvoice?.deductedStock)
+    const prevMap = new Map()
+    if (prevDeducted) {
+      for (const it of editingInvoice?.items || []) {
+        if (!it.productId) continue
+        prevMap.set(it.productId, (prevMap.get(it.productId) || 0) + num(it.qty))
+      }
+    }
     return draftItems.some((row) => {
       const prod = productMap.get(row.productId)
       const qtyVal = num(row.qty)
       if (!prod || qtyVal <= 0) return false
-      return qtyVal > qtyOf(prod)
+      const prevQty = prevMap.get(row.productId) || 0
+      const deltaNeeded = qtyVal - prevQty
+      if (deltaNeeded <= 0) return false
+      return deltaNeeded > qtyOf(prod)
     })
-  }, [deductStock, draftItems, productMap])
+  }, [deductStock, draftItems, editingInvoice, productMap])
+
+  async function applyStockDeduction(targetInv, rowsToDeduct, invTitle, custName, invDate, invNote) {
+    for (const item of rowsToDeduct) {
+      const freshProd = await db.get('products', item.productId)
+      const prod = freshProd || productMap.get(item.productId)
+      const available = prod ? qtyOf(prod) : 0
+      if (item.qty > available) {
+        throw new Error(
+          `الرصيد غير كافٍ للصنف «${item.productName}» — المتاح ${fmtNum(available)} ${item.unit} والمطلوب ${fmtNum(item.qty)}`,
+        )
+      }
+    }
+
+    for (const item of rowsToDeduct) {
+      const freshProd = await db.get('products', item.productId)
+      const prod = freshProd || productMap.get(item.productId)
+      const currentStock = prod ? qtyOf(prod) : 0
+      const nextStock = currentStock - item.qty
+      if (nextStock < 0) {
+        throw new Error(`الرصيد غير كافٍ للصنف «${item.productName}»`)
+      }
+      if (prod) {
+        await db.update('products', prod.id, { qty: nextStock })
+      }
+      await db.insert('movements', {
+        type: 'out',
+        productId: item.productId,
+        productName: item.productName,
+        unit: item.unit,
+        qty: item.qty,
+        signed: -item.qty,
+        before: currentStock,
+        after: nextStock,
+        day: invDate,
+        date: invDate,
+        at: new Date().toISOString(),
+        note: `${invTitle} — ${custName}${invNote ? ` (${invNote})` : ''}`,
+        createdAt: Date.now(),
+      })
+    }
+
+    if (targetInv?.id) {
+      await db.update('invoices', targetInv.id, { deductedStock: true })
+    }
+  }
+
+  async function handleApproveInvoice(inv) {
+    if (!inv || approvingId) return
+    const items = Array.isArray(inv.items) ? inv.items : []
+    if (!items.length) {
+      toast('الفاتورة لا تحتوي على أصناف للخصم', 'error')
+      return
+    }
+    setApprovingId(inv.id)
+    try {
+      const titleText = String(inv.invoiceTitle || '').trim() || 'فاتورة زبون'
+      const custText = String(inv.customerName || 'زبون').trim()
+      const invDate = String(inv.date || todayStr())
+      const invNote = String(inv.note || '').trim()
+      const normalized = items.map((it) => {
+        const prod = productMap.get(it.productId)
+        return {
+          productId: it.productId,
+          productName: it.productName || prod?.name || 'منتج',
+          unit: it.unit || unitOf(prod),
+          qty: num(it.qty),
+        }
+      })
+      await applyStockDeduction(inv, normalized, titleText, custText, invDate, invNote)
+      toast(`تم اعتماد «${titleText}» وخصم الكميات من المخزون`)
+    } catch (err) {
+      toast(err?.message || err?.say || 'تعذّر اعتماد الفاتورة', 'error')
+    } finally {
+      setApprovingId('')
+    }
+  }
 
   async function handleSaveInvoice(e) {
     e.preventDefault()
@@ -282,70 +432,123 @@ export default function Invoices() {
       return
     }
 
-    if (deductStock) {
-      for (const item of validRows) {
-        const freshProd = await db.get('products', item.productId)
-        const prod = freshProd || productMap.get(item.productId)
-        const available = prod ? qtyOf(prod) : 0
-        if (item.qty > available) {
-          toast(
-            `الرصيد غير كافٍ للصنف «${item.productName}» — المتاح ${fmtNum(available)} ${item.unit} والمطلوب ${fmtNum(item.qty)}`,
-            'error',
-          )
-          return
-        }
-      }
-    }
-
     setSaving(true)
     try {
       const finalTitle = invoiceTitle.trim() || nextInvoiceTitle(invoices)
       const invDate = date || todayStr()
-      const payload = {
-        invoiceTitle: finalTitle,
-        customerName: customerName.trim(),
-        date: invDate,
-        note: note.trim(),
-        deductedStock: Boolean(deductStock),
-        items: validRows,
-        createdAt: Date.now(),
+      const custText = customerName.trim()
+      const noteText = note.trim()
+
+      const wasDeducted = Boolean(editingInvoice?.deductedStock)
+      const prevMap = new Map()
+      if (wasDeducted) {
+        for (const it of editingInvoice?.items || []) {
+          if (!it.productId) continue
+          prevMap.set(it.productId, (prevMap.get(it.productId) || 0) + num(it.qty))
+        }
       }
 
-      if (deductStock) {
-        for (const item of validRows) {
-          const freshProd = await db.get('products', item.productId)
-          const prod = freshProd || productMap.get(item.productId)
-          const currentStock = prod ? qtyOf(prod) : 0
-          const nextStock = currentStock - item.qty
-          if (nextStock < 0) {
-            throw new Error(`الرصيد غير كافٍ للصنف «${item.productName}»`)
-          }
-          if (prod) {
-            await db.update('products', prod.id, { qty: nextStock })
-          }
+      const nextMap = new Map()
+      for (const it of validRows) {
+        nextMap.set(it.productId, (nextMap.get(it.productId) || 0) + num(it.qty))
+      }
+
+      const allProductIds = new Set([
+        ...(wasDeducted ? prevMap.keys() : []),
+        ...(deductStock ? nextMap.keys() : []),
+      ])
+
+      const adjustments = []
+      for (const pid of allProductIds) {
+        const prevQty = wasDeducted ? (prevMap.get(pid) || 0) : 0
+        const nextQty = deductStock ? (nextMap.get(pid) || 0) : 0
+        const diff = nextQty - prevQty // موجب = خصم إضافي من المخزون، سالب = إرجاع للمخزون
+        if (diff === 0) continue
+
+        const freshProd = await db.get('products', pid)
+        const prod = freshProd || productMap.get(pid)
+        const currentStock = prod ? qtyOf(prod) : 0
+        const newStock = currentStock - diff
+
+        if (newStock < 0) {
+          throw new Error(
+            `الرصيد غير كافٍ للصنف «${prod?.name || 'منتج'}» — المتاح ${fmtNum(currentStock)} ${unitOf(prod)}`,
+          )
+        }
+
+        adjustments.push({
+          pid,
+          prod,
+          currentStock,
+          newStock,
+          diff,
+          unit: unitOf(prod),
+          productName: prod?.name || 'منتج',
+        })
+      }
+
+      for (const adj of adjustments) {
+        if (adj.prod) {
+          await db.update('products', adj.pid, { qty: adj.newStock })
+        }
+        if (adj.diff > 0) {
           await db.insert('movements', {
             type: 'out',
-            productId: item.productId,
-            productName: item.productName,
-            unit: item.unit,
-            qty: item.qty,
-            signed: -item.qty,
-            before: currentStock,
-            after: nextStock,
+            productId: adj.pid,
+            productName: adj.productName,
+            unit: adj.unit,
+            qty: adj.diff,
+            signed: -adj.diff,
+            before: adj.currentStock,
+            after: adj.newStock,
             day: invDate,
             date: invDate,
             at: new Date().toISOString(),
-            note: `${finalTitle} — ${payload.customerName}${payload.note ? ` (${payload.note})` : ''}`,
+            note: `${finalTitle} — ${custText}${noteText ? ` (${noteText})` : ''}`,
+            createdAt: Date.now(),
+          })
+        } else if (adj.diff < 0) {
+          const restored = Math.abs(adj.diff)
+          await db.insert('movements', {
+            type: 'return',
+            productId: adj.pid,
+            productName: adj.productName,
+            unit: adj.unit,
+            qty: restored,
+            signed: restored,
+            before: adj.currentStock,
+            after: adj.newStock,
+            day: invDate,
+            date: invDate,
+            at: new Date().toISOString(),
+            note: `تعديل ${finalTitle} — ${custText}${noteText ? ` (${noteText})` : ''}`,
             createdAt: Date.now(),
           })
         }
       }
 
-      const created = await db.insert('invoices', payload)
+      const payload = {
+        invoiceTitle: finalTitle,
+        customerName: custText,
+        date: invDate,
+        note: noteText,
+        deductedStock: Boolean(deductStock),
+        items: validRows,
+      }
+
+      let savedRecord = null
+      if (editingInvoice?.id) {
+        await db.update('invoices', editingInvoice.id, payload)
+        savedRecord = { ...editingInvoice, ...payload }
+        toast('تم تحديث الفاتورة بنجاح')
+      } else {
+        savedRecord = await db.insert('invoices', { ...payload, createdAt: Date.now() })
+        toast('تم حفظ الفاتورة بنجاح')
+      }
 
       setCreateOpen(false)
-      toast('تم حفظ الفاتورة بنجاح')
-      setSelectedInvoice(created || payload)
+      setEditingInvoice(null)
+      if (savedRecord?.id) setSelectedInvoiceId(savedRecord.id)
     } catch (err) {
       toast(err?.message || err?.say || 'تعذّر حفظ الفاتورة', 'error')
     } finally {
@@ -457,9 +660,17 @@ export default function Invoices() {
                   <button
                     type="button"
                     className="btn btn-ghost flex-1 !min-h-0 !py-2 !text-[12.5px]"
-                    onClick={() => setSelectedInvoice(inv)}
+                    onClick={() => setSelectedInvoiceId(inv.id)}
                   >
                     <Eye size={14} /> معاينة وتنزيل PDF
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost !min-h-0 !py-2 !px-3 !text-[12.5px]"
+                    onClick={() => openEditInvoice(inv)}
+                    aria-label="تعديل الفاتورة"
+                  >
+                    <Pencil size={14} /> تعديل
                   </button>
                 </div>
               </div>
@@ -479,7 +690,9 @@ export default function Invoices() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-primary/10">
-              <h2 className="font-display font-extrabold text-[17px]">فاتورة زبون جديدة</h2>
+              <h2 className="font-display font-extrabold text-[17px]">
+                {editingInvoice ? `تعديل ${invoiceTitle || 'فاتورة'}` : 'فاتورة زبون جديدة'}
+              </h2>
               <button
                 type="button"
                 aria-label="إغلاق"
@@ -635,7 +848,10 @@ export default function Invoices() {
 
       <InvoicePreviewModal
         invoice={selectedInvoice}
-        onClose={() => setSelectedInvoice(null)}
+        onClose={() => setSelectedInvoiceId('')}
+        onEditInvoice={openEditInvoice}
+        onApproveDeduct={handleApproveInvoice}
+        approving={approvingId === selectedInvoice?.id}
       />
     </div>
   )
