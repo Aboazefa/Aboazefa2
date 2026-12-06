@@ -29,11 +29,66 @@ function buildSheetCsv(sheet) {
   return lines.join('\n')
 }
 
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onloadend = () => {
+      const result = String(reader.result || '')
+      const commaIdx = result.indexOf(',')
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result)
+    }
+    reader.onerror = () => reject(reader.error || new Error('فشل تحويل الملف'))
+    reader.readAsDataURL(blob)
+  })
+}
+
+async function tryCapacitorNativeSave(blob, safeName) {
+  if (typeof window === 'undefined') return null
+  const cap = window.Capacitor
+  if (!cap || (typeof cap.isNativePlatform === 'function' && !cap.isNativePlatform())) {
+    return null
+  }
+
+  const Filesystem = cap.Plugins?.Filesystem
+  const Share = cap.Plugins?.Share
+  if (!Filesystem || typeof Filesystem.writeFile !== 'function') {
+    return null
+  }
+
+  const base64Data = await blobToBase64(blob)
+  const targetPath = `exports/${Date.now()}-${safeName}`
+
+  const written = await Filesystem.writeFile({
+    path: targetPath,
+    data: base64Data,
+    directory: 'CACHE',
+    recursive: true,
+  })
+
+  if (Share && typeof Share.share === 'function' && written?.uri) {
+    await Share.share({
+      title: safeName,
+      text: safeName,
+      url: written.uri,
+      dialogTitle: safeName,
+    })
+    return 'shared'
+  }
+
+  return 'downloaded'
+}
+
 export async function saveBlobFile(blob, fileName, mimeType = 'application/octet-stream') {
   const safeName = String(fileName || 'download.bin').trim() || 'download.bin'
   const effectiveMime = mimeType || blob?.type || 'application/octet-stream'
 
-  // 1) مشاركة الملف عبر النظام (مناسب جداً لأندرويد و WebView)
+  try {
+    const nativeRes = await tryCapacitorNativeSave(blob, safeName)
+    if (nativeRes) return nativeRes
+  } catch (err) {
+    if (String(err?.message || '').toLowerCase().includes('cancel')) return 'aborted'
+  }
+
   if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof File === 'function') {
     try {
       const file = new File([blob], safeName, { type: effectiveMime })
@@ -50,7 +105,6 @@ export async function saveBlobFile(blob, fileName, mimeType = 'application/octet
     }
   }
 
-  // 2) تنزيل عبر Blob URL مؤقت (أكثر استقراراً من data: URL)
   if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof document !== 'undefined') {
     const url = URL.createObjectURL(blob)
     try {
@@ -74,7 +128,21 @@ export async function saveBlobFile(blob, fileName, mimeType = 'application/octet
     }
   }
 
-  throw new Error('تعذّر حفظ الرابط المباشر داخل التطبيق')
+  if (typeof document !== 'undefined') {
+    try {
+      const base64 = await blobToBase64(blob)
+      const dataUrl = `data:${effectiveMime};base64,${base64}`
+      const a = document.createElement('a')
+      a.href = dataUrl
+      a.download = safeName
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      return 'downloaded'
+    } catch (_) {}
+  }
+
+  throw new Error('تعذّر حفظ الملف داخل التطبيق')
 }
 
 export async function downloadLocalExcel(sheets, fileName = 'report.csv') {
