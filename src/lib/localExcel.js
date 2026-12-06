@@ -1,91 +1,52 @@
-function escXml(v) {
-  return String(v ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;')
+function escCsv(val) {
+  const str = String(val ?? '')
+  const cleaned = str.replace(/\r?\n/g, ' ').trim()
+  if (/[",\n\r]/.test(cleaned)) {
+    return `"${cleaned.replace(/"/g, '""')}"`
+  }
+  return cleaned
 }
 
-function sheetXml(sheet) {
-  const name = escXml(String(sheet?.name || 'Sheet').slice(0, 31))
+function buildSheetCsv(sheet) {
+  const title = sheet?.name ? `# ${String(sheet.name).trim()}` : ''
   const cols = Array.isArray(sheet?.columns) ? sheet.columns : []
   const rows = Array.isArray(sheet?.rows) ? sheet.rows : []
 
-  const headerCells = cols
-    .map(
-      (c) =>
-        `<Cell ss:StyleID="Header"><Data ss:Type="String">${escXml(c.header || '')}</Data></Cell>`,
-    )
-    .join('')
+  const lines = []
+  if (title) lines.push(escCsv(title))
+  if (cols.length) {
+    lines.push(cols.map((c) => escCsv(c.header || '')).join(','))
+  }
 
-  const dataRows = rows
-    .map((r) => {
-      const cells = cols
-        .map((c, idx) => {
-          const raw = Array.isArray(r) ? r[idx] : r?.[c.key]
-          const isNum = typeof raw === 'number' && Number.isFinite(raw)
-          const type = isNum ? 'Number' : 'String'
-          const style = c.align === 'right' ? 'CellRight' : c.align === 'center' ? 'CellCenter' : 'Cell'
-          return `<Cell ss:StyleID="${style}"><Data ss:Type="${type}">${escXml(isNum ? raw : raw ?? '')}</Data></Cell>`
-        })
-        .join('')
-      return `<Row>${cells}</Row>`
+  for (const r of rows) {
+    const cells = cols.map((c, idx) => {
+      const raw = Array.isArray(r) ? r[idx] : r?.[c.key]
+      return escCsv(raw ?? '')
     })
-    .join('\n')
+    lines.push(cells.join(','))
+  }
 
-  return `
-  <Worksheet ss:Name="${name}" ss:RightToLeft="1">
-    <Table>
-      <Row ss:Height="24">${headerCells}</Row>
-      ${dataRows}
-    </Table>
-  </Worksheet>`
+  return lines.join('\n')
 }
 
-export async function downloadLocalExcel(sheets, fileName = 'report.xls') {
-  const safeName = fileName.endsWith('.xlsx')
-    ? fileName.replace(/\.xlsx$/i, '.xls')
-    : fileName.endsWith('.xls')
-      ? fileName
-      : `${fileName}.xls`
+export async function downloadLocalExcel(sheets, fileName = 'report.csv') {
+  const baseName = String(fileName || 'report')
+    .replace(/\.(xlsx|xls|csv)$/i, '')
+    .trim() || 'report'
+  const safeName = `${baseName}.csv`
 
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<?mso-application progid="Excel.Sheet"?>
-<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
- xmlns:o="urn:schemas-microsoft-com:office:office"
- xmlns:x="urn:schemas-microsoft-com:office:excel"
- xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
-  <Styles>
-    <Style ss:ID="Default" ss:Name="Normal">
-      <Alignment ss:Vertical="Center"/>
-      <Font ss:FontName="Arial" ss:Size="11"/>
-    </Style>
-    <Style ss:ID="Header">
-      <Alignment ss:Horizontal="Center" ss:Vertical="Center"/>
-      <Font ss:FontName="Arial" ss:Size="11" ss:Bold="1" ss:Color="#FFFFFF"/>
-      <Interior ss:Color="#0F4C43" ss:Pattern="Solid"/>
-    </Style>
-    <Style ss:ID="Cell">
-      <Alignment ss:Horizontal="Right" ss:Vertical="Center"/>
-    </Style>
-    <Style ss:ID="CellRight">
-      <Alignment ss:Horizontal="Right" ss:Vertical="Center"/>
-    </Style>
-    <Style ss:ID="CellCenter">
-      <Alignment ss:Horizontal="Center" ss:Vertical="Center"/>
-    </Style>
-  </Styles>
-  ${(sheets || []).map(sheetXml).join('\n')}
-</Workbook>`
+  const sections = (Array.isArray(sheets) ? sheets : [])
+    .map(buildSheetCsv)
+    .filter(Boolean)
 
-  const blob = new Blob(['\uFEFF', xml], {
-    type: 'application/vnd.ms-excel;charset=utf-8',
+  const csvContent = sections.join('\n\n')
+  const blob = new Blob(['\uFEFF', csvContent], {
+    type: 'text/csv;charset=utf-8;',
   })
 
   if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
     const file = new File([blob], safeName, {
-      type: 'application/vnd.ms-excel',
+      type: 'text/csv',
     })
     try {
       if (!navigator.canShare || navigator.canShare({ files: [file] })) {
@@ -104,7 +65,7 @@ export async function downloadLocalExcel(sheets, fileName = 'report.xls') {
   const dataUrl = await new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onloadend = () => resolve(String(reader.result || ''))
-    reader.onerror = () => reject(new Error('تعذّر قراءة ملف الإكسل'))
+    reader.onerror = () => reject(new Error('تعذّر قراءة ملف الجدول'))
     reader.readAsDataURL(blob)
   })
 
