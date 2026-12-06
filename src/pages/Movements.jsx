@@ -237,9 +237,15 @@ export default function Movements() {
     setUndoing(true)
     try {
       if (m.productId) {
+        const currentProduct = await db.get('products', m.productId)
+        const currentQty = num(currentProduct?.qty)
         const d = dirOf(m.type)
-        if (d === 0) await db.update('products', m.productId, { qty: num(m.before) })
-        else await db.increment('products', m.productId, 'qty', -d * num(m.qty))
+        const targetQty = d === 0 ? num(m.before) : currentQty - d * num(m.qty)
+        if (targetQty < 0) {
+          toast('لا يمكن التراجع لأن الرصيد الحالي لا يكفي ولن يُسمح بالرصيد السالب', 'error')
+          return
+        }
+        await db.update('products', m.productId, { qty: targetQty })
       }
       await db.delete('movements', m.id)
       toast('تم التراجع عن الحركة وإرجاع الرصيد')
