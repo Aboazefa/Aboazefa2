@@ -21,7 +21,7 @@ import {
 } from 'lucide-react'
 import { db } from '../lib/db'
 import { useLive } from '../lib/useLive'
-import { downloadLocalExcel } from '../lib/localExcel'
+import { downloadLocalExcel, saveBlobFile } from '../lib/localExcel'
 import { createPdfBlobFromElement } from '../lib/pdfReport'
 import ProductModal from '../components/ProductModal'
 import MovementModal from '../components/MovementModal'
@@ -170,7 +170,7 @@ function InventoryExportModal({ open, products, onClose }) {
             ],
           },
         ],
-        `جرد-المستودع-${dayStr}.xls`,
+        `جرد-المستودع-${dayStr}.csv`,
       )
 
       if (res !== 'aborted') {
@@ -192,39 +192,12 @@ function InventoryExportModal({ open, products, onClose }) {
     const fileName = `جرد-المستودع-${dayStr}.pdf`
     try {
       const pdfBlob = await createPdfBlobFromElement(sheetRef.current)
-
-      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-        const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' })
-        try {
-          if (!navigator.canShare || navigator.canShare({ files: [pdfFile] })) {
-            await navigator.share({
-              files: [pdfFile],
-              title: fileName,
-              text: `كشف جرد المستودع — ${dayStr}`,
-            })
-            toast('تم فتح خيارات الحفظ والمشاركة')
-            return
-          }
-        } catch (shareErr) {
-          if (shareErr?.name === 'AbortError') return
-        }
+      const res = await saveBlobFile(pdfBlob, fileName, 'application/pdf')
+      if (res === 'shared') {
+        toast('تم فتح خيارات الحفظ والمشاركة')
+      } else if (res !== 'aborted') {
+        toast('تم إرسال أمر تنزيل ملف PDF')
       }
-
-      const dataUrl = await new Promise((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onloadend = () => resolve(String(reader.result || ''))
-        reader.onerror = () => reject(new Error('تعذّر قراءة ملف PDF'))
-        reader.readAsDataURL(pdfBlob)
-      })
-
-      const a = document.createElement('a')
-      a.href = dataUrl
-      a.download = fileName
-      a.rel = 'noopener'
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      toast('تم إرسال أمر تنزيل ملف PDF')
     } catch (e) {
       if (e?.name !== 'AbortError') {
         toast(e?.message || 'تعذّر إنشاء ملف PDF', 'error')
