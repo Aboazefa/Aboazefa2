@@ -255,6 +255,7 @@ export default function LabelModal({ open, product, onClose }) {
                         textAlign: 'center',
                         lineHeight: 1.2,
                         maxHeight: '28px',
+                        maxWidth: '100%',
                         overflow: 'hidden',
                         width: '100%',
                       }}
