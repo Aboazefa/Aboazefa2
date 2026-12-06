@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Search,
   Plus,
@@ -14,9 +14,16 @@ import {
   Layers,
   StickyNote,
   Tag,
+  FileText,
+  FileSpreadsheet,
+  ClipboardList,
+  Loader2,
 } from 'lucide-react'
 import { db } from '../lib/db'
 import { useLive } from '../lib/useLive'
+import { docs } from '../lib/docs'
+import { download } from '../lib/download'
+import { createPdfBlobFromElement } from '../lib/pdfReport'
 import ProductModal from '../components/ProductModal'
 import MovementModal from '../components/MovementModal'
 import ImportModal from '../components/ImportModal'
@@ -24,7 +31,7 @@ import LabelModal from '../components/LabelModal'
 import ScanModal from '../components/ScanModal'
 import Confirm from '../components/Confirm'
 import { toast } from '../components/Toast'
-import { findByCode, fmtNum, isLow, minOf, qtyOf, statusOf, unitOf } from '../utils'
+import { findByCode, fmtDate, fmtNum, isLow, minOf, qtyOf, statusOf, todayStr, unitOf } from '../utils'
 
 const FILTERS = [
   { key: 'all', label: 'الكل' },
@@ -51,6 +58,382 @@ function formatCartonsEquivalent(qty, cartonSize) {
     ? String(Math.round(exact))
     : exact.toFixed(2).replace(/\.?0+$/, '')
   return `${fmtNum(rounded)} كرتونة`
+}
+
+function InventoryExportModal({ open, products, onClose }) {
+  const [scope, setScope] = useState('all')
+  const [includeCartons, setIncludeCartons] = useState(true)
+  const [busy, setBusy] = useState('')
+  const sheetRef = useRef(null)
+
+  const list = useMemo(() => {
+    const sorted = [...(products || [])].sort((a, b) =>
+      String(a?.name || '').localeCompare(String(b?.name || ''), 'ar'),
+    )
+    if (scope === 'shortage') {
+      return sorted.filter((p) => qtyOf(p) <= 0 || isLow(p))
+    }
+    return sorted
+  }, [products, scope])
+
+  const summary = useMemo(() => {
+    let totalPieces = 0
+    let lowCount = 0
+    let outCount = 0
+    for (const p of list) {
+      const q = qtyOf(p)
+      totalPieces += q
+      if (q <= 0) outCount += 1
+      else if (isLow(p)) lowCount += 1
+    }
+    return {
+      itemsCount: list.length,
+      totalPieces,
+      lowCount,
+      outCount,
+      availableCount: Math.max(0, list.length - lowCount - outCount),
+    }
+  }, [list])
+
+  if (!open) return null
+
+  const dayStr = todayStr()
+  const scopeLabel = scope === 'shortage' ? 'الأصناف المنخفضة والمنتهية' : 'كامل المستودع'
+
+  async function exportExcel() {
+    if (!list.length) {
+      toast('لا توجد أصناف مطابقة للتصدير', 'error')
+      return
+    }
+    setBusy('xlsx')
+    try {
+      const columns = [
+        { header: '#', key: 'idx', align: 'center' },
+        { header: 'اسم الصنف', key: 'name' },
+        { header: 'الكود / الباركود', key: 'code' },
+        { header: 'التصنيف', key: 'category' },
+        { header: 'الرصيد الحالي', key: 'qty', align: 'right' },
+        { header: 'الوحدة', key: 'unit' },
+      ]
+      if (includeCartons) {
+        columns.push(
+          { header: 'سعة الكرتون', key: 'cartonSize', align: 'right' },
+          { header: 'المعادل بالكراتين', key: 'cartons' },
+        )
+      }
+      columns.push(
+        { header: 'حد التنبيه', key: 'minQty', align: 'right' },
+        { header: 'الحالة', key: 'status' },
+      )
+
+      const rows = list.map((p, i) => {
+        const q = qtyOf(p)
+        const cSize = cartonSizeOf(p)
+        const st = statusOf(p)
+        const row = {
+          idx: i + 1,
+          name: p.name || '',
+          code: p.barcode || p.sku || '',
+          category: p.category || '',
+          qty: q,
+          unit: unitOf(p),
+          minQty: minOf(p),
+          status: st.label,
+        }
+        if (includeCartons) {
+          row.cartonSize = cSize > 0 ? cSize : ''
+          row.cartons = cSize > 0 ? formatCartonsEquivalent(q, cSize) : ''
+        }
+        return row
+      })
+
+      const file = await docs.xlsx({
+        sheets: [
+          {
+            name: 'جرد المستودع',
+            headerColor: '#0f4c43',
+            columns,
+            rows,
+          },
+          {
+            name: 'ملخص الجرد',
+            headerColor: '#0f4c43',
+            columns: [
+              { header: 'البيان', key: 'label' },
+              { header: 'القيمة', key: 'value', align: 'right' },
+            ],
+            rows: [
+              { label: 'تاريخ الجرد', value: dayStr },
+              { label: 'نطاق الجرد', value: scopeLabel },
+              { label: 'عدد الأصناف', value: summary.itemsCount },
+              { label: 'إجمالي الكميات', value: summary.totalPieces },
+              { label: 'متوفر', value: summary.availableCount },
+              { label: 'منخفض', value: summary.lowCount },
+              { label: 'منتهي', value: summary.outCount },
+            ],
+          },
+        ],
+      })
+
+      await download.saveFile(file, `جرد-المستودع-${dayStr}.xlsx`)
+      toast('تم تجهيز ملف الإكسل بنجاح')
+    } catch (e) {
+      toast(e?.say || e?.message || 'تعذّر إنشاء ملف الإكسل', 'error')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function exportPdf() {
+    if (!list.length || !sheetRef.current) {
+      toast('لا توجد أصناف مطابقة للتصدير', 'error')
+      return
+    }
+    setBusy('pdf')
+    const fileName = `جرد-المستودع-${dayStr}.pdf`
+    try {
+      const pdfBlob = await createPdfBlobFromElement(sheetRef.current)
+
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' })
+        try {
+          if (!navigator.canShare || navigator.canShare({ files: [pdfFile] })) {
+            await navigator.share({
+              files: [pdfFile],
+              title: fileName,
+              text: `كشف جرد المستودع — ${dayStr}`,
+            })
+            toast('تم فتح خيارات الحفظ والمشاركة')
+            return
+          }
+        } catch (shareErr) {
+          if (shareErr?.name === 'AbortError') return
+        }
+      }
+
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onloadend = () => resolve(String(reader.result || ''))
+        reader.onerror = () => reject(new Error('تعذّر قراءة ملف PDF'))
+        reader.readAsDataURL(pdfBlob)
+      })
+
+      const a = document.createElement('a')
+      a.href = dataUrl
+      a.download = fileName
+      a.rel = 'noopener'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      toast('تم إرسال أمر تنزيل ملف PDF')
+    } catch (e) {
+      if (e?.name !== 'AbortError') {
+        toast(e?.message || 'تعذّر إنشاء ملف PDF', 'error')
+      }
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs grid place-items-center p-3 sm:p-5 overflow-y-auto"
+      onClick={() => !busy && onClose()}
+    >
+      <div
+        className="card w-full max-w-3xl p-4 sm:p-5 text-primary rise my-auto space-y-4 max-h-[92vh] flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-primary/10 shrink-0">
+          <div>
+            <h2 className="font-display font-bold text-[17px]">تصدير جرد المستودع</h2>
+            <p className="text-[11.5px] text-primary/55 mt-0.5">
+              جاهز للطباعة أو الإرسال إلى إدارة الشركة ({fmtNum(summary.itemsCount)} صنف)
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="إغلاق"
+            onClick={() => !busy && onClose()}
+            className="w-8 h-8 rounded-lg grid place-items-center text-primary/60 hover:bg-primary/8"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
+          <div className="seg">
+            <button
+              type="button"
+              onClick={() => setScope('all')}
+              className={`seg-btn ${scope === 'all' ? 'seg-btn-on' : ''}`}
+            >
+              كل الأصناف ({fmtNum((products || []).length)})
+            </button>
+            <button
+              type="button"
+              onClick={() => setScope('shortage')}
+              className={`seg-btn ${scope === 'shortage' ? 'seg-btn-on' : ''}`}
+            >
+              المنخفض والمنتهي فقط
+            </button>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs font-semibold text-primary/75 cursor-pointer select-none px-1">
+            <input
+              type="checkbox"
+              checked={includeCartons}
+              onChange={(e) => setIncludeCartons(e.target.checked)}
+              className="rounded border-primary/30 text-primary focus:ring-primary"
+            />
+            إظهار معادل الكراتين في الجدول
+          </label>
+        </div>
+
+        <div className="overflow-y-auto flex-1 rounded-xl border border-primary/12 bg-white p-2 sm:p-4">
+          <div ref={sheetRef} dir="rtl" className="bg-white text-[#111111] p-2 space-y-3">
+            <div className="border-b-2 border-[#0f4c43] pb-2.5 flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display font-extrabold text-[17px] text-[#0f4c43]">
+                  كشف جرد المستودع — {scopeLabel}
+                </h3>
+                <p className="text-[11px] text-gray-500 mt-0.5">
+                  تاريخ الإصدار: {fmtDate(dayStr + 'T00:00:00')} ({dayStr})
+                </p>
+              </div>
+              <div className="text-left text-[11px] text-gray-600 num space-y-0.5">
+                <p>عدد الأصناف: <strong className="text-[#0f4c43]">{fmtNum(summary.itemsCount)}</strong></p>
+                <p>إجمالي الكميات: <strong className="text-[#0f4c43]">{fmtNum(summary.totalPieces)}</strong></p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
+              <div className="rounded-lg border border-gray-200 py-1.5 px-2">
+                <span className="text-gray-500">متوفر: </span>
+                <strong className="num text-[#1f7a5c]">{fmtNum(summary.availableCount)}</strong>
+              </div>
+              <div className="rounded-lg border border-gray-200 py-1.5 px-2">
+                <span className="text-gray-500">منخفض: </span>
+                <strong className="num text-[#b4622a]">{fmtNum(summary.lowCount)}</strong>
+              </div>
+              <div className="rounded-lg border border-gray-200 py-1.5 px-2">
+                <span className="text-gray-500">منتهي: </span>
+                <strong className="num text-[#b42318]">{fmtNum(summary.outCount)}</strong>
+              </div>
+            </div>
+
+            {list.length === 0 ? (
+              <p className="py-8 text-center text-xs text-gray-400">
+                لا توجد أصناف مطابقة لهذا النطاق.
+              </p>
+            ) : (
+              <table
+                style={{
+                  width: '100%',
+                  borderCollapse: 'collapse',
+                  fontSize: '11px',
+                }}
+              >
+                <thead style={{ display: 'table-header-group' }}>
+                  <tr style={{ backgroundColor: '#0f4c43', color: '#ffffff' }}>
+                    <th style={{ padding: '6px 5px', border: '1px solid #0f4c43', width: '32px', textAlign: 'center' }}>#</th>
+                    <th style={{ padding: '6px 7px', border: '1px solid #0f4c43', textAlign: 'right' }}>الصنف</th>
+                    <th style={{ padding: '6px 6px', border: '1px solid #0f4c43', textAlign: 'right' }}>الكود</th>
+                    <th style={{ padding: '6px 6px', border: '1px solid #0f4c43', textAlign: 'right' }}>الرصيد</th>
+                    {includeCartons ? (
+                      <th style={{ padding: '6px 6px', border: '1px solid #0f4c43', textAlign: 'right' }}>الكراتين</th>
+                    ) : null}
+                    <th style={{ padding: '6px 6px', border: '1px solid #0f4c43', textAlign: 'center' }}>الحالة</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {list.map((p, idx) => {
+                    const q = qtyOf(p)
+                    const st = statusOf(p)
+                    const cSize = cartonSizeOf(p)
+                    const cartonsText = formatCartonsEquivalent(q, cSize)
+                    return (
+                      <tr
+                        key={p.id || idx}
+                        style={{
+                          breakInside: 'avoid',
+                          pageBreakInside: 'avoid',
+                          backgroundColor: idx % 2 === 1 ? '#f9faf9' : '#ffffff',
+                        }}
+                      >
+                        <td style={{ padding: '5px', border: '1px solid #e2e5e3', textAlign: 'center' }} className="num">
+                          {idx + 1}
+                        </td>
+                        <td style={{ padding: '5px 7px', border: '1px solid #e2e5e3', fontWeight: 700 }}>
+                          {p.name}
+                          {p.category ? (
+                            <span style={{ display: 'block', fontSize: '9.5px', fontWeight: 400, color: '#6b7280' }}>
+                              {p.category}
+                            </span>
+                          ) : null}
+                        </td>
+                        <td style={{ padding: '5px 6px', border: '1px solid #e2e5e3', color: '#4b5563' }} className="num">
+                          {p.barcode || p.sku || '—'}
+                        </td>
+                        <td style={{ padding: '5px 6px', border: '1px solid #e2e5e3', fontWeight: 700 }} className="num">
+                          {fmtNum(q)} <span style={{ fontWeight: 400, fontSize: '10px', color: '#6b7280' }}>{unitOf(p)}</span>
+                        </td>
+                        {includeCartons ? (
+                          <td style={{ padding: '5px 6px', border: '1px solid #e2e5e3', color: '#374151' }} className="num">
+                            {cartonsText || '—'}
+                          </td>
+                        ) : null}
+                        <td
+                          style={{
+                            padding: '5px 6px',
+                            border: '1px solid #e2e5e3',
+                            textAlign: 'center',
+                            fontWeight: 700,
+                            color: st.color,
+                          }}
+                        >
+                          {st.label}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-primary/10 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2 shrink-0">
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => !busy && onClose()}
+            disabled={Boolean(busy)}
+          >
+            إغلاق
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={exportExcel}
+            disabled={Boolean(busy) || list.length === 0}
+          >
+            {busy === 'xlsx' ? <Loader2 size={16} className="animate-spin" /> : <FileSpreadsheet size={16} />}
+            تصدير Excel ({fmtNum(list.length)})
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={exportPdf}
+            disabled={Boolean(busy) || list.length === 0}
+          >
+            {busy === 'pdf' ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}
+            {busy === 'pdf' ? 'جارٍ إنشاء PDF…' : `تنزيل PDF (${fmtNum(list.length)})`}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 function ProductDetailsModal({ product, onClose, onMove, onLabel, onEdit }) {
@@ -212,6 +595,7 @@ export default function Products() {
   const [presetBarcode, setPresetBarcode] = useState('')
   const [move, setMove] = useState({ open: false, type: 'in', product: null })
   const [importOpen, setImportOpen] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
   const [scanOpen, setScanOpen] = useState(false)
   const [labelProduct, setLabelProduct] = useState(null)
   const [toDelete, setToDelete] = useState(null)
@@ -334,9 +718,16 @@ export default function Products() {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 flex-wrap">
           <button className="btn btn-ghost flex-1 md:flex-none" onClick={() => setScanOpen(true)}>
             <ScanLine size={16} /> مسح
+          </button>
+          <button
+            className="btn btn-ghost flex-1 md:flex-none"
+            onClick={() => setExportOpen(true)}
+            disabled={products.length === 0}
+          >
+            <ClipboardList size={16} /> جرد المستودع
           </button>
           <button className="btn btn-ghost flex-1 md:flex-none" onClick={() => setImportOpen(true)}>
             <FileUp size={16} /> إكسل
@@ -481,6 +872,12 @@ export default function Products() {
           })}
         </div>
       )}
+
+      <InventoryExportModal
+        open={exportOpen}
+        products={products}
+        onClose={() => setExportOpen(false)}
+      />
 
       <ProductDetailsModal
         product={selectedProduct}
