@@ -6,52 +6,18 @@ import ScanModal from './ScanModal'
 import { db } from '../lib/db'
 import { print } from '../lib/print'
 import { docs } from '../lib/docs'
-import { download } from '../lib/download'
+import { saveBlobFile } from '../lib/localExcel'
+import { createPdfBlobFromElement } from '../lib/pdfReport'
 import { toast } from './Toast'
 import { fmtNum, generateBarcode, unitOf } from '../utils'
 
 const COPIES = [1, 6, 12, 24, 48]
 
-function openPrintPopupFallback(element, title) {
-  if (!element || typeof window === 'undefined') return false
-  const win = window.open('', '_blank', 'width=820,height=980')
-  if (!win) return false
-
-  const safeTitle = String(title || 'ملصقات الباركود').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  win.document.open()
-  win.document.write(`<!doctype html>
-<html lang="ar" dir="rtl">
-<head>
-  <meta charset="utf-8" />
-  <title>${safeTitle}</title>
-  <style>
-    @page { size: A4; margin: 6mm; }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      padding: 8px;
-      background: #ffffff;
-      font-family: 'Tajawal', 'IBM Plex Sans Arabic', sans-serif;
-    }
-    @media print {
-      body { padding: 0; }
-    }
-  </style>
-</head>
-<body>
-  ${element.outerHTML}
-  <script>
-    window.addEventListener('load', function () {
-      setTimeout(function () {
-        window.focus();
-        window.print();
-      }, 250);
-    });
-  </script>
-</body>
-</html>`)
-  win.document.close()
-  return true
+function sanitizeFilePart(value) {
+  return String(value || 'ملصقات')
+    .replace(/[\\/:*?"<>|]+/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim() || 'ملصقات'
 }
 
 export default function LabelModal({ open, product, onClose }) {
@@ -105,32 +71,43 @@ export default function LabelModal({ open, product, onClose }) {
     toast('حُفظ الباركود في المنتج')
   }
 
+  async function buildLabelsPdfBlob(fileName) {
+    if (typeof docs?.pdfFromElement === 'function') {
+      const generated = await docs.pdfFromElement(sheetRef.current, {
+        filename: fileName,
+        title: `ملصقات ${name}`,
+        size: 'A4',
+        margin: '6mm',
+      })
+      if (generated instanceof Blob) return generated
+      if (generated && typeof generated.arrayBuffer === 'function') {
+        const buf = await generated.arrayBuffer()
+        return new Blob([buf], { type: 'application/pdf' })
+      }
+    }
+    return createPdfBlobFromElement(sheetRef.current)
+  }
+
   async function doPrint() {
     if (!sheetRef.current) return
     setBusy('print')
+    const fileName = `طباعة-${sanitizeFilePart(name)}-${code || 'barcode'}.pdf`
     try {
       if (typeof print?.printElement === 'function') {
         await print.printElement(sheetRef.current, { title: `ملصقات ${name}`, size: 'A4', margin: '6mm' })
         return
       }
-      const opened = openPrintPopupFallback(sheetRef.current, `ملصقات ${name}`)
-      if (opened) {
-        toast('تم فتح نافذة الطباعة')
-      } else {
-        window.print?.()
-        toast('تم إرسال أمر الطباعة')
+
+      const pdfBlob = await buildLabelsPdfBlob(fileName)
+      const res = await saveBlobFile(pdfBlob, fileName, 'application/pdf')
+      if (res === 'shared') {
+        toast('اختر تطبيق الطباعة أو عارض PDF لإتمام الطباعة')
+      } else if (res !== 'aborted') {
+        toast('تم تجهيز ملف الطباعة PDF')
       }
-    } catch {
-      const opened = openPrintPopupFallback(sheetRef.current, `ملصقات ${name}`)
-      if (opened) {
-        toast('تم فتح نافذة الطباعة')
-      } else {
-        try {
-          window.print?.()
-          toast('تم إرسال أمر الطباعة')
-        } catch (err) {
-          toast(err?.say || err?.message || 'تعذّرت الطباعة', 'error')
-        }
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        toast(err?.say || err?.message || 'تعذّر تجهيز الطباعة', 'error')
       }
     } finally {
       setBusy('')
@@ -140,25 +117,19 @@ export default function LabelModal({ open, product, onClose }) {
   async function doPdf() {
     if (!sheetRef.current) return
     setBusy('pdf')
-    const fileName = `ملصقات-${name}.pdf`
+    const fileName = `ملصقات-${sanitizeFilePart(name)}-${code || 'barcode'}.pdf`
     try {
-      if (typeof docs?.pdfFromElement === 'function') {
-        const file = await docs.pdfFromElement(sheetRef.current, {
-          filename: fileName,
-          title: `ملصقات ${name}`,
-          size: 'A4',
-          margin: '6mm',
-        })
-        if (typeof download?.saveFile === 'function') {
-          await download.saveFile(file, fileName)
-        }
-        toast('ملف الملصقات جاهز')
-        return
+      const pdfBlob = await buildLabelsPdfBlob(fileName)
+      const res = await saveBlobFile(pdfBlob, fileName, 'application/pdf')
+      if (res === 'shared') {
+        toast('تم فتح خيارات الحفظ والمشاركة')
+      } else if (res !== 'aborted') {
+        toast('تم تجهيز ملف الملصقات PDF')
       }
-      openPrintPopupFallback(sheetRef.current, `ملصقات ${name}`)
-      toast('يمكنك حفظ الملصقات كـ PDF من نافذة الطباعة')
     } catch (e) {
-      toast(e?.say || e?.message || 'تعذّر إنشاء الملف', 'error')
+      if (e?.name !== 'AbortError') {
+        toast(e?.say || e?.message || 'تعذّر إنشاء ملف PDF', 'error')
+      }
     } finally {
       setBusy('')
     }
