@@ -4,8 +4,6 @@ import Modal from './Modal'
 import Barcode from './Barcode'
 import ScanModal from './ScanModal'
 import { db } from '../lib/db'
-import { print } from '../lib/print'
-import { docs } from '../lib/docs'
 import { saveBlobFile } from '../lib/localExcel'
 import { createPdfBlobFromElement } from '../lib/pdfReport'
 import { toast } from './Toast'
@@ -71,34 +69,12 @@ export default function LabelModal({ open, product, onClose }) {
     toast('حُفظ الباركود في المنتج')
   }
 
-  async function buildLabelsPdfBlob(fileName) {
-    if (typeof docs?.pdfFromElement === 'function') {
-      const generated = await docs.pdfFromElement(sheetRef.current, {
-        filename: fileName,
-        title: `ملصقات ${name}`,
-        size: 'A4',
-        margin: '6mm',
-      })
-      if (generated instanceof Blob) return generated
-      if (generated && typeof generated.arrayBuffer === 'function') {
-        const buf = await generated.arrayBuffer()
-        return new Blob([buf], { type: 'application/pdf' })
-      }
-    }
-    return createPdfBlobFromElement(sheetRef.current)
-  }
-
   async function doPrint() {
     if (!sheetRef.current) return
     setBusy('print')
     const fileName = `طباعة-${sanitizeFilePart(name)}-${code || 'barcode'}.pdf`
     try {
-      if (typeof print?.printElement === 'function') {
-        await print.printElement(sheetRef.current, { title: `ملصقات ${name}`, size: 'A4', margin: '6mm' })
-        return
-      }
-
-      const pdfBlob = await buildLabelsPdfBlob(fileName)
+      const pdfBlob = await createPdfBlobFromElement(sheetRef.current)
       const res = await saveBlobFile(pdfBlob, fileName, 'application/pdf')
       if (res === 'shared') {
         toast('اختر تطبيق الطباعة أو عارض PDF لإتمام الطباعة')
@@ -119,7 +95,7 @@ export default function LabelModal({ open, product, onClose }) {
     setBusy('pdf')
     const fileName = `ملصقات-${sanitizeFilePart(name)}-${code || 'barcode'}.pdf`
     try {
-      const pdfBlob = await buildLabelsPdfBlob(fileName)
+      const pdfBlob = await createPdfBlobFromElement(sheetRef.current)
       const res = await saveBlobFile(pdfBlob, fileName, 'application/pdf')
       if (res === 'shared') {
         toast('تم فتح خيارات الحفظ والمشاركة')
