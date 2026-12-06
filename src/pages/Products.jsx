@@ -21,8 +21,7 @@ import {
 } from 'lucide-react'
 import { db } from '../lib/db'
 import { useLive } from '../lib/useLive'
-import { docs } from '../lib/docs'
-import { download } from '../lib/download'
+import { downloadLocalExcel } from '../lib/localExcel'
 import { createPdfBlobFromElement } from '../lib/pdfReport'
 import ProductModal from '../components/ProductModal'
 import MovementModal from '../components/MovementModal'
@@ -147,17 +146,15 @@ function InventoryExportModal({ open, products, onClose }) {
         return row
       })
 
-      const file = await docs.xlsx({
-        sheets: [
+      const res = await downloadLocalExcel(
+        [
           {
             name: 'جرد المستودع',
-            headerColor: '#0f4c43',
             columns,
             rows,
           },
           {
             name: 'ملخص الجرد',
-            headerColor: '#0f4c43',
             columns: [
               { header: 'البيان', key: 'label' },
               { header: 'القيمة', key: 'value', align: 'right' },
@@ -173,10 +170,12 @@ function InventoryExportModal({ open, products, onClose }) {
             ],
           },
         ],
-      })
+        `جرد-المستودع-${dayStr}.xls`,
+      )
 
-      await download.saveFile(file, `جرد-المستودع-${dayStr}.xlsx`)
-      toast('تم تجهيز ملف الإكسل بنجاح')
+      if (res !== 'aborted') {
+        toast('تم تجهيز ملف الإكسل بنجاح')
+      }
     } catch (e) {
       toast(e?.say || e?.message || 'تعذّر إنشاء ملف الإكسل', 'error')
     } finally {
