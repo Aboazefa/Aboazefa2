@@ -14,7 +14,7 @@ import { useLive } from '../lib/useLive'
 import { db } from '../lib/db'
 import { createPdfBlobFromElement } from '../lib/pdfReport'
 import { toast } from '../components/Toast'
-import { fmtDate, fmtNum, num, qtyOf, todayStr as utilTodayStr } from '../utils'
+import { fmtDate, fmtNum, num, qtyOf, todayStr as utilTodayStr, unitOf } from '../utils'
 
 function nextInvoiceTitle(existing = []) {
   const nums = existing
@@ -245,6 +245,16 @@ export default function Invoices() {
     return { count, totalPieces }
   }, [invoices])
 
+  const hasStockConflict = useMemo(() => {
+    if (!deductStock) return false
+    return draftItems.some((row) => {
+      const prod = productMap.get(row.productId)
+      const qtyVal = num(row.qty)
+      if (!prod || qtyVal <= 0) return false
+      return qtyVal > qtyOf(prod)
+    })
+  }, [deductStock, draftItems, productMap])
+
   async function handleSaveInvoice(e) {
     e.preventDefault()
     if (saving) return
@@ -257,7 +267,7 @@ export default function Invoices() {
         return {
           productId: prod.id,
           productName: prod.name || 'منتج',
-          unit: prod.unit || '',
+          unit: unitOf(prod),
           qty: qtyVal,
         }
       })
@@ -270,6 +280,21 @@ export default function Invoices() {
     if (validRows.length === 0) {
       toast('يرجى إضافة صنف واحد على الأقل بكمية أكبر من صفر', 'error')
       return
+    }
+
+    if (deductStock) {
+      for (const item of validRows) {
+        const freshProd = await db.get('products', item.productId)
+        const prod = freshProd || productMap.get(item.productId)
+        const available = prod ? qtyOf(prod) : 0
+        if (item.qty > available) {
+          toast(
+            `الرصيد غير كافٍ للصنف «${item.productName}» — المتاح ${fmtNum(available)} ${item.unit} والمطلوب ${fmtNum(item.qty)}`,
+            'error',
+          )
+          return
+        }
+      }
     }
 
     setSaving(true)
@@ -286,13 +311,15 @@ export default function Invoices() {
         createdAt: Date.now(),
       }
 
-      const created = await db.insert('invoices', payload)
-
       if (deductStock) {
         for (const item of validRows) {
-          const prod = productMap.get(item.productId)
+          const freshProd = await db.get('products', item.productId)
+          const prod = freshProd || productMap.get(item.productId)
           const currentStock = prod ? qtyOf(prod) : 0
-          const nextStock = Math.max(0, currentStock - item.qty)
+          const nextStock = currentStock - item.qty
+          if (nextStock < 0) {
+            throw new Error(`الرصيد غير كافٍ للصنف «${item.productName}»`)
+          }
           if (prod) {
             await db.update('products', prod.id, { qty: nextStock })
           }
@@ -302,6 +329,8 @@ export default function Invoices() {
             productName: item.productName,
             unit: item.unit,
             qty: item.qty,
+            signed: -item.qty,
+            before: currentStock,
             after: nextStock,
             day: invDate,
             date: invDate,
@@ -311,6 +340,8 @@ export default function Invoices() {
           })
         }
       }
+
+      const created = await db.insert('invoices', payload)
 
       setCreateOpen(false)
       toast('تم حفظ الفاتورة بنجاح')
@@ -509,48 +540,50 @@ export default function Invoices() {
                 {draftItems.map((row, idx) => {
                   const selectedProd = productMap.get(row.productId)
                   const currentStock = selectedProd ? qtyOf(selectedProd) : 0
+                  const rowQty = num(row.qty)
+                  const rowExceeds = deductStock && selectedProd && rowQty > 0 && rowQty > currentStock
                   return (
                     <div
                       key={idx}
-                      className="rounded-xl border border-primary/10 bg-primary/[0.025] p-2.5 flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
+                      className="rounded-xl border border-primary/10 bg-primary/[0.025] p-2.5 space-y-1.5"
                     >
-                      <select
-                        value={row.productId}
-                        onChange={(e) => updateRow(idx, 'productId', e.target.value)}
-                        className="field text-xs flex-1"
-                      >
-                        <option value="">اختر المنتج...</option>
-                        {(products || []).map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} {p.unit ? `(${p.unit})` : ''} — رصيد: {fmtNum(qtyOf(p))}
-                          </option>
-                        ))}
-                      </select>
-
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <select
+                          value={row.productId}
+                          onChange={(e) => updateRow(idx, 'productId', e.target.value)}
+                          className="field text-xs flex-1"
+                        >
+                          <option value="">اختر الصنف...</option>
+                          {(products || []).map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} (الرصيد: {fmtNum(qtyOf(p))} {unitOf(p)})
+                            </option>
+                          ))}
+                        </select>
                         <input
                           type="number"
+                          min="0.01"
                           step="any"
-                          min="0"
                           value={row.qty}
                           onChange={(e) => updateRow(idx, 'qty', e.target.value)}
                           placeholder="الكمية"
-                          className="field text-xs num w-28"
+                          className="field text-xs num sm:w-28"
                         />
-                        <span className="text-[11px] text-primary/50 w-12 truncate">
-                          {selectedProd?.unit || (currentStock ? '' : '')}
-                        </span>
-                        {draftItems.length > 1 ? (
-                          <button
-                            type="button"
-                            aria-label="حذف الصنف"
-                            onClick={() => removeRow(idx)}
-                            className="w-8 h-8 rounded-lg grid place-items-center text-red-600/80 hover:bg-red-500/10 shrink-0"
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => removeRow(idx)}
+                          disabled={draftItems.length <= 1}
+                          aria-label="حذف الصنف"
+                          className="btn btn-ghost !min-h-0 !py-2 !px-2.5 text-xs text-[#b3261e] disabled:opacity-40"
+                        >
+                          <Trash2 size={15} />
+                        </button>
                       </div>
+                      {rowExceeds ? (
+                        <p className="text-[11.5px] font-semibold text-[#b3261e]">
+                          المتاح: {fmtNum(currentStock)} {unitOf(selectedProd)} — الكمية المطلوبة ({fmtNum(rowQty)}) أكبر من الرصيد
+                        </p>
+                      ) : null}
                     </div>
                   )
                 })}
@@ -564,23 +597,18 @@ export default function Invoices() {
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 className="field text-xs"
-                placeholder="أي تفاصيل إضافية للزبون..."
+                placeholder="مثال: تسليم موقع / دفعة أولى"
               />
             </div>
 
-            <label className="flex items-center justify-between gap-3 rounded-xl border border-primary/10 px-3.5 py-2.5 cursor-pointer bg-white/60">
-              <div>
-                <p className="text-xs font-semibold text-primary">خصم الكميات من المخزون وتسجيلها كصادر</p>
-                <p className="text-[11px] text-primary/50">
-                  إذا أردت تحضير فاتورة كبيرة للمعاينة أو الطباعة أولاً دون خصم فوري، ألغِ التفعيل
-                </p>
-              </div>
+            <label className="flex items-center gap-2.5 rounded-xl border border-primary/10 px-3 py-2.5 bg-primary/[0.02] cursor-pointer text-xs font-semibold text-primary">
               <input
                 type="checkbox"
                 checked={deductStock}
                 onChange={(e) => setDeductStock(e.target.checked)}
                 className="w-4 h-4 accent-[#0a453a]"
               />
+              <span>خصم الكميات تلقائياً من رصيد المخزون وتسجيل حركة صادر</span>
             </label>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-primary/10">
@@ -592,9 +620,13 @@ export default function Invoices() {
               >
                 إلغاء
               </button>
-              <button type="submit" disabled={saving} className="btn btn-primary text-xs">
+              <button
+                type="submit"
+                disabled={saving || hasStockConflict}
+                className="btn btn-primary text-xs"
+              >
                 {saving ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
-                <span>حفظ الفاتورة</span>
+                <span>{saving ? 'جارٍ الحفظ…' : 'حفظ الفاتورة'}</span>
               </button>
             </div>
           </form>
