@@ -14,7 +14,7 @@ import { useLive } from '../lib/useLive'
 import { db } from '../lib/db'
 import { createPdfBlobFromElement } from '../lib/pdfReport'
 import { toast } from '../components/Toast'
-import { fmtDate, fmtNum, num } from '../utils'
+import { fmtDate, fmtNum, num, qtyOf, todayStr as utilTodayStr } from '../utils'
 
 function nextInvoiceTitle(existing = []) {
   const nums = existing
@@ -28,7 +28,9 @@ function nextInvoiceTitle(existing = []) {
 }
 
 function todayStr() {
-  return new Date().toISOString().slice(0, 10)
+  return typeof utilTodayStr === 'function'
+    ? utilTodayStr()
+    : new Date().toISOString().slice(0, 10)
 }
 
 function InvoicePreviewModal({ invoice, onClose }) {
@@ -273,33 +275,37 @@ export default function Invoices() {
     setSaving(true)
     try {
       const finalTitle = invoiceTitle.trim() || nextInvoiceTitle(invoices)
+      const invDate = date || todayStr()
       const payload = {
         invoiceTitle: finalTitle,
         customerName: customerName.trim(),
-        date: date || todayStr(),
+        date: invDate,
         note: note.trim(),
         deductedStock: Boolean(deductStock),
         items: validRows,
         createdAt: Date.now(),
       }
 
-      const created = await db.create('invoices', payload)
+      const created = await db.insert('invoices', payload)
 
       if (deductStock) {
         for (const item of validRows) {
           const prod = productMap.get(item.productId)
+          const currentStock = prod ? qtyOf(prod) : 0
+          const nextStock = Math.max(0, currentStock - item.qty)
           if (prod) {
-            const currentStock = num(prod.stock)
-            const nextStock = Math.max(0, currentStock - item.qty)
-            await db.update('products', prod.id, { stock: nextStock })
+            await db.update('products', prod.id, { qty: nextStock })
           }
-          await db.create('movements', {
+          await db.insert('movements', {
             type: 'out',
             productId: item.productId,
             productName: item.productName,
             unit: item.unit,
             qty: item.qty,
-            date: payload.date,
+            after: nextStock,
+            day: invDate,
+            date: invDate,
+            at: new Date().toISOString(),
             note: `${finalTitle} — ${payload.customerName}${payload.note ? ` (${payload.note})` : ''}`,
             createdAt: Date.now(),
           })
@@ -502,6 +508,7 @@ export default function Invoices() {
               <div className="space-y-2">
                 {draftItems.map((row, idx) => {
                   const selectedProd = productMap.get(row.productId)
+                  const currentStock = selectedProd ? qtyOf(selectedProd) : 0
                   return (
                     <div
                       key={idx}
@@ -515,7 +522,7 @@ export default function Invoices() {
                         <option value="">اختر المنتج...</option>
                         {(products || []).map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.name} {p.unit ? `(${p.unit})` : ''} — رصيد: {fmtNum(num(p.stock))}
+                            {p.name} {p.unit ? `(${p.unit})` : ''} — رصيد: {fmtNum(qtyOf(p))}
                           </option>
                         ))}
                       </select>
@@ -531,7 +538,7 @@ export default function Invoices() {
                           className="field text-xs num w-28"
                         />
                         <span className="text-[11px] text-primary/50 w-12 truncate">
-                          {selectedProd?.unit || ''}
+                          {selectedProd?.unit || (currentStock ? '' : '')}
                         </span>
                         {draftItems.length > 1 ? (
                           <button
