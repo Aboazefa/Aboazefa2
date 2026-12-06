@@ -255,6 +255,8 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
   const [backupEmail, setBackupEmail] = useState(() => getSavedBackupEmail())
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [pasteOpen, setPasteOpen] = useState(false)
+  const [pasteJsonText, setPasteJsonText] = useState('')
   const restoreInputRef = useRef(null)
 
   if (!open) return null
@@ -355,6 +357,34 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
     }
   }
 
+  async function applyJsonRestoreText(rawText) {
+    const trimmed = String(rawText || '').trim()
+    if (!trimmed) {
+      notifyError('البيانات فارغة، اختر ملفاً أو الصق نص JSON أولاً')
+      return
+    }
+    const parsed = JSON.parse(trimmed)
+    const collectionsMap = parsed?.collections && typeof parsed.collections === 'object'
+      ? parsed.collections
+      : parsed
+
+    if (!collectionsMap || typeof collectionsMap !== 'object' || Array.isArray(collectionsMap)) {
+      notifyError('ملف أو نص النسخة الاحتياطية غير صالح')
+      return
+    }
+
+    const ok = await writeCollectionsToIndexedDb(collectionsMap)
+    if (!ok) {
+      notifyError('تعذّر كتابة البيانات المستعادة في قاعدة البيانات المحلية')
+      return
+    }
+
+    notifySuccess('تمت استعادة النسخة الاحتياطية بنجاح، جاري تحديث التطبيق...')
+    setTimeout(() => {
+      window.location.reload()
+    }, 600)
+  }
+
   async function handleRestoreFileChange(e) {
     const file = e.target.files?.[0]
     e.target.value = ''
@@ -363,30 +393,37 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
     setBusy(true)
     try {
       const text = await file.text()
-      const parsed = JSON.parse(text)
-      const collectionsMap = parsed?.collections && typeof parsed.collections === 'object'
-        ? parsed.collections
-        : parsed
-
-      if (!collectionsMap || typeof collectionsMap !== 'object') {
-        notifyError('ملف النسخة الاحتياطية غير صالح')
-        return
-      }
-
-      const ok = await writeCollectionsToIndexedDb(collectionsMap)
-      if (!ok) {
-        notifyError('تعذّر كتابة البيانات المستعادة في قاعدة البيانات المحلية')
-        return
-      }
-
-      notifySuccess('تمت استعادة النسخة الاحتياطية بنجاح، جاري تحديث التطبيق...')
-      setTimeout(() => {
-        window.location.reload()
-      }, 600)
+      await applyJsonRestoreText(text)
     } catch {
       notifyError('تعذّر قراءة ملف النسخة الاحتياطية (تأكد من أنه ملف JSON صحيح)')
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function handleRestoreFromPastedText() {
+    setBusy(true)
+    try {
+      await applyJsonRestoreText(pasteJsonText)
+    } catch {
+      notifyError('نص JSON غير صحيح، تأكد من لصقه كاملاً دون نقص')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function triggerFilePicker() {
+    if (busy) return
+    const input = restoreInputRef.current
+    if (!input) {
+      setPasteOpen(true)
+      return
+    }
+    try {
+      input.value = ''
+      input.click()
+    } catch {
+      setPasteOpen(true)
     }
   }
 
@@ -528,7 +565,7 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => restoreInputRef.current?.click()}
+                onClick={triggerFilePicker}
                 className="btn btn-ghost text-xs"
               >
                 <Upload size={14} />
@@ -537,11 +574,42 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
               <input
                 ref={restoreInputRef}
                 type="file"
-                accept=".json,application/json"
+                accept=".json,application/json,text/plain,*/*"
                 onChange={handleRestoreFileChange}
                 className="hidden"
               />
             </div>
+
+            <div className="flex items-center justify-between px-1">
+              <button
+                type="button"
+                onClick={() => setPasteOpen((v) => !v)}
+                className="text-[11.5px] font-semibold text-primary/70 underline cursor-pointer"
+              >
+                {pasteOpen ? 'إخفاء لصق نص JSON' : 'أو استعادة بلصق نص JSON مباشرة'}
+              </button>
+            </div>
+
+            {pasteOpen ? (
+              <div className="space-y-2 rounded-xl border border-primary/12 bg-white/75 p-2.5">
+                <textarea
+                  rows={4}
+                  dir="ltr"
+                  value={pasteJsonText}
+                  onChange={(e) => setPasteJsonText(e.target.value)}
+                  placeholder='{"version":1,"collections":{...}}'
+                  className="field text-[11px] num"
+                />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleRestoreFromPastedText}
+                  className="btn btn-primary w-full text-xs"
+                >
+                  استعادة البيانات من النص الملصوق
+                </button>
+              </div>
+            ) : null}
           </div>
         </div>
 
