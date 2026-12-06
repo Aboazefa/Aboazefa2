@@ -43,7 +43,7 @@ export async function createPdfBlobFromElement(element) {
   wrapper.style.position = 'fixed'
   wrapper.style.left = '0'
   wrapper.style.top = '0'
-  wrapper.style.width = '794px'
+  wrapper.style.width = '960px'
   wrapper.style.background = '#ffffff'
   wrapper.style.direction = 'rtl'
   wrapper.style.opacity = '0'
@@ -107,6 +107,7 @@ export async function createPdfBlobFromElement(element) {
 
     const isGrid = clone.style.display === 'grid' || element.style.display === 'grid'
     const targets = !isGrid && blocks.length > 0 ? blocks : [clone]
+    const primaryScale = blocks.length > 24 ? 2 : 3
     let currentYmm = marginY
     let isFirstPage = true
 
@@ -114,7 +115,7 @@ export async function createPdfBlobFromElement(element) {
       let canvas = null
       try {
         canvas = await html2canvas(block, {
-          scale: 2,
+          scale: primaryScale,
           useCORS: false,
           allowTaint: true,
           backgroundColor: '#ffffff',
@@ -127,7 +128,7 @@ export async function createPdfBlobFromElement(element) {
         })
       } catch (canvasErr) {
         canvas = await html2canvas(block, {
-          scale: 1.5,
+          scale: 2,
           useCORS: false,
           allowTaint: true,
           backgroundColor: '#ffffff',
@@ -145,7 +146,7 @@ export async function createPdfBlobFromElement(element) {
       if (!canvas || !canvas.width || !canvas.height) continue
 
       const blockHeightMm = (canvas.height * usableWidth) / canvas.width
-      const imgData = canvas.toDataURL('image/jpeg', 0.94)
+      const imgData = canvas.toDataURL('image/png')
 
       if (blockHeightMm > maxPageHeightMm) {
         if (!isFirstPage && currentYmm > marginY) {
@@ -167,6 +168,8 @@ export async function createPdfBlobFromElement(element) {
           sliceCanvas.height = Math.min(slicePx, canvas.height - sourceYPx)
 
           const ctx = sliceCanvas.getContext('2d')
+          ctx.imageSmoothingEnabled = true
+          ctx.imageSmoothingQuality = 'high'
           ctx.fillStyle = '#ffffff'
           ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height)
           ctx.drawImage(
@@ -183,8 +186,8 @@ export async function createPdfBlobFromElement(element) {
 
           const actualSliceMm = (sliceCanvas.height * usableWidth) / sliceCanvas.width
           pdf.addImage(
-            sliceCanvas.toDataURL('image/jpeg', 0.94),
-            'JPEG',
+            sliceCanvas.toDataURL('image/png'),
+            'PNG',
             marginX,
             currentYmm,
             usableWidth,
@@ -210,7 +213,7 @@ export async function createPdfBlobFromElement(element) {
         currentYmm = marginY
       }
 
-      pdf.addImage(imgData, 'JPEG', marginX, currentYmm, usableWidth, blockHeightMm)
+      pdf.addImage(imgData, 'PNG', marginX, currentYmm, usableWidth, blockHeightMm)
       currentYmm += blockHeightMm + 3
       isFirstPage = false
     }
