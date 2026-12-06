@@ -14,8 +14,7 @@ import {
 import Chart from '../components/Chart'
 import { db } from '../lib/db'
 import { useLive } from '../lib/useLive'
-import { docs } from '../lib/docs'
-import { download } from '../lib/download'
+import { downloadLocalExcel } from '../lib/localExcel'
 import { schedule } from '../lib/schedule'
 import { email } from '../lib/email'
 import { auth } from '../lib/auth'
@@ -197,11 +196,10 @@ export default function Reports() {
         db.selectAll('products', {}, { max: 5000 }),
         db.selectAll('movements', filters),
       ])
-      const file = await docs.xlsx({
-        sheets: [
+      const res = await downloadLocalExcel(
+        [
           {
             name: 'المنتجات',
-            headerColor: '#0f4c43',
             columns: [
               { header: 'المنتج', key: 'name' },
               { header: 'الكود', key: 'sku' },
@@ -221,7 +219,6 @@ export default function Reports() {
           },
           {
             name: 'الحركات',
-            headerColor: '#0f4c43',
             columns: [
               { header: 'التاريخ', key: 'date' },
               { header: 'الوقت', key: 'time' },
@@ -244,9 +241,11 @@ export default function Reports() {
             })),
           },
         ],
-      })
-      await download.saveFile(file, `مخزون-${todayStr()}.xlsx`)
-      toast('ملف الإكسل جاهز')
+        `مخزون-${todayStr()}.xls`,
+      )
+      if (res !== 'aborted') {
+        toast('ملف الإكسل جاهز')
+      }
     } catch (e) {
       toast([e?.code, e?.message || e?.say].filter(Boolean).join(' — ') || 'تعذّر إنشاء التقرير', 'error')
     } finally {
