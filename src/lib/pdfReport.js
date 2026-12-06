@@ -71,8 +71,14 @@ export async function createPdfBlobFromElement(element) {
     el.style.wordSpacing = 'normal'
     el.style.fontVariantLigatures = 'normal'
     el.style.boxSizing = 'border-box'
-    el.style.overflow = 'visible'
-    el.style.textOverflow = 'clip'
+    el.style.maxWidth = '100%'
+
+    if (el.tagName === 'SVG' || el.closest('svg')) {
+      el.style.overflow = 'hidden'
+    } else if (el.style.overflow !== 'hidden') {
+      el.style.overflow = 'visible'
+      el.style.textOverflow = 'clip'
+    }
 
     if (el.tagName === 'P' || el.tagName === 'SPAN' || el.tagName === 'DIV') {
       el.style.minWidth = '0'
