@@ -219,13 +219,13 @@ export default function LabelModal({ open, product, onClose }) {
                 ref={sheetRef}
                 dir="rtl"
                 style={{
-                  width: '720px',
+                  width: '960px',
                   margin: '0 auto',
-                  padding: '10px',
+                  padding: '14px',
                   backgroundColor: '#ffffff',
                   display: 'grid',
                   gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                  gap: '8px',
+                  gap: '12px',
                   boxSizing: 'border-box',
                 }}
               >
@@ -234,13 +234,13 @@ export default function LabelModal({ open, product, onClose }) {
                     key={i}
                     style={{
                       border: '1px solid #d9d3c5',
-                      borderRadius: '8px',
-                      padding: '7px 8px 6px',
+                      borderRadius: '10px',
+                      padding: '10px 10px 8px',
                       backgroundColor: '#ffffff',
                       display: 'flex',
                       flexDirection: 'column',
                       alignItems: 'center',
-                      gap: '3px',
+                      gap: '5px',
                       overflow: 'hidden',
                       breakInside: 'avoid',
                       pageBreakInside: 'avoid',
@@ -249,13 +249,13 @@ export default function LabelModal({ open, product, onClose }) {
                   >
                     <div
                       style={{
-                        fontFamily: "'Tajawal', 'IBM Plex Sans Arabic', sans-serif",
-                        fontSize: '12px',
+                        fontFamily: "'Cairo', 'Tajawal', 'Noto Sans Arabic', sans-serif",
+                        fontSize: '15px',
                         fontWeight: 700,
-                        color: '#111111',
+                        color: '#000000',
                         textAlign: 'center',
-                        lineHeight: 1.35,
-                        minHeight: '26px',
+                        lineHeight: 1.4,
+                        minHeight: '32px',
                         maxWidth: '100%',
                         width: '100%',
                         wordBreak: 'break-word',
@@ -263,19 +263,20 @@ export default function LabelModal({ open, product, onClose }) {
                     >
                       {name}
                     </div>
-                    <Barcode value={code} height={40} />
+                    <Barcode value={code} height={48} />
                     <div
                       dir="ltr"
                       style={{
                         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                        fontSize: '10px',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
                         letterSpacing: '1px',
-                        color: '#111111',
+                        color: '#000000',
                       }}
                     >
                       {code}
                     </div>
-                    <div style={{ fontSize: '8.5px', color: '#666666' }}>{unit}</div>
+                    <div style={{ fontSize: '11px', fontWeight: 500, color: '#444444' }}>{unit}</div>
                   </div>
                 ))}
               </div>
