@@ -39,7 +39,6 @@ export async function createPdfBlobFromElement(element) {
   const usableWidth = pageWidth - marginX * 2
   const maxPageHeightMm = pageHeight - marginY * 2
 
-  // حاوية مؤقتة داخل نطاق الشاشة بشفافية كاملة لحساب RTL و flex/grid بدقة بدون قصّ
   const wrapper = document.createElement('div')
   wrapper.style.position = 'fixed'
   wrapper.style.left = '0'
@@ -64,10 +63,8 @@ export async function createPdfBlobFromElement(element) {
   clone.style.overflow = 'visible'
   clone.style.fontFamily = "'Cairo', 'Tajawal', 'Noto Sans Arabic', 'Tahoma', 'Arial', sans-serif"
 
-  // إزالة أي أزرار أو عناصر مستبعدة من التصدير
   clone.querySelectorAll('button, [data-no-pdf="true"]').forEach((el) => el.remove())
 
-  // منع قصّ النصوص أو اقتطاع البطاقات الداخلية أثناء التصوير
   clone.querySelectorAll('*').forEach((el) => {
     if (!(el instanceof HTMLElement)) return
     el.style.letterSpacing = '0px'
