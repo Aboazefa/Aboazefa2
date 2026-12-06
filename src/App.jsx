@@ -10,6 +10,7 @@ import Invoices from './pages/Invoices'
 import Reports from './pages/Reports'
 import { ToastHost, toast } from './components/Toast'
 import { saveBlobFile } from './lib/localExcel'
+import { db } from './lib/db'
 
 const NAV = [
   { to: '/', label: 'المنتجات', icon: Boxes, hint: 'كل ما على الرف وأرصدته' },
@@ -251,6 +252,27 @@ function BrandMark({ size = 'md' }) {
   )
 }
 
+function readFileAsTextSafe(file) {
+  return new Promise((resolve, reject) => {
+    if (typeof file?.text === 'function') {
+      file.text().then(resolve).catch(() => fallbackFileReader())
+      return
+    }
+    fallbackFileReader()
+
+    function fallbackFileReader() {
+      try {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result || ''))
+        reader.onerror = () => reject(new Error('تعذّر قراءة الملف'))
+        reader.readAsText(file, 'utf-8')
+      } catch (err) {
+        reject(err)
+      }
+    }
+  })
+}
+
 function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
   const [backupEmail, setBackupEmail] = useState(() => getSavedBackupEmail())
   const [busy, setBusy] = useState(false)
@@ -373,6 +395,9 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
       return
     }
 
+    if (typeof db?.restoreBackup === 'function') {
+      await db.restoreBackup(parsed)
+    }
     const ok = await writeCollectionsToIndexedDb(collectionsMap)
     if (!ok) {
       notifyError('تعذّر كتابة البيانات المستعادة في قاعدة البيانات المحلية')
@@ -392,7 +417,7 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
 
     setBusy(true)
     try {
-      const text = await file.text()
+      const text = await readFileAsTextSafe(file)
       await applyJsonRestoreText(text)
     } catch {
       notifyError('تعذّر قراءة ملف النسخة الاحتياطية (تأكد من أنه ملف JSON صحيح)')
@@ -409,21 +434,6 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
       notifyError('نص JSON غير صحيح، تأكد من لصقه كاملاً دون نقص')
     } finally {
       setBusy(false)
-    }
-  }
-
-  function triggerFilePicker() {
-    if (busy) return
-    const input = restoreInputRef.current
-    if (!input) {
-      setPasteOpen(true)
-      return
-    }
-    try {
-      input.value = ''
-      input.click()
-    } catch {
-      setPasteOpen(true)
     }
   }
 
@@ -562,22 +572,24 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
                 <span>{copied ? 'تم النسخ' : 'نسخ JSON'}</span>
               </button>
 
-              <button
-                type="button"
-                disabled={busy}
-                onClick={triggerFilePicker}
-                className="btn btn-ghost text-xs"
+              <label
+                className={`btn btn-ghost text-xs cursor-pointer justify-center ${
+                  busy ? 'opacity-50 pointer-events-none' : ''
+                }`}
               >
                 <Upload size={14} />
-                <span>استعادة JSON</span>
-              </button>
-              <input
-                ref={restoreInputRef}
-                type="file"
-                accept=".json,application/json,text/plain,*/*"
-                onChange={handleRestoreFileChange}
-                className="hidden"
-              />
+                <span>استعادة من ملف</span>
+                <input
+                  ref={restoreInputRef}
+                  type="file"
+                  accept="*/*"
+                  onClick={(e) => {
+                    e.currentTarget.value = ''
+                  }}
+                  onChange={handleRestoreFileChange}
+                  className="sr-only"
+                />
+              </label>
             </div>
 
             <div className="flex items-center justify-between px-1">
@@ -586,7 +598,7 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
                 onClick={() => setPasteOpen((v) => !v)}
                 className="text-[11.5px] font-semibold text-primary/70 underline cursor-pointer"
               >
-                {pasteOpen ? 'إخفاء لصق نص JSON' : 'أو استعادة بلصق نص JSON مباشرة'}
+                {pasteOpen ? 'إخفاء لصق نص JSON' : 'استعادة بلصق نص JSON'}
               </button>
             </div>
 
