@@ -424,7 +424,7 @@ export const db = {
 
   // أدوات مساعدة للنسخ الاحتياطي والاستعادة اليدوية
   async exportAllBackup() {
-    const collections = ['products', 'movements', 'maintenance', 'maintenance_items', 'reports', 'settings']
+    const collections = ['products', 'movements', 'maintenance', 'maintenance_items', 'invoices', 'reports', 'settings']
     const payload = { version: 1, exportedAt: _nowIso(), collections: {} }
     for (const col of collections) {
       payload.collections[col] = await _loadCollection('local', col)
@@ -444,7 +444,28 @@ export const db = {
     }
     return true
   },
+
+  async restoreBackup(backupData) {
+    if (!backupData || typeof backupData !== 'object') {
+      throw new Error('ملف النسخة الاحتياطية غير صالح')
+    }
+    const sourceCollections =
+      backupData.collections && typeof backupData.collections === 'object' && !Array.isArray(backupData.collections)
+        ? backupData.collections
+        : backupData
+
+    if (!sourceCollections || typeof sourceCollections !== 'object' || Array.isArray(sourceCollections)) {
+      throw new Error('بنية بيانات النسخة الاحتياطية غير صحيحة')
+    }
+
+    for (const [col, rows] of Object.entries(sourceCollections)) {
+      if (Array.isArray(rows)) {
+        await _saveCollection('local', col, rows)
+        _emit('local', col, { type: 'SYNC', rows })
+      }
+    }
+    return true
+  },
 }
 
 export default db
-          
