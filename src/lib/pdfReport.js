@@ -104,17 +104,39 @@ export async function createPdfBlobFromElement(element) {
     let isFirstPage = true
 
     for (const block of targets) {
-      const canvas = await html2canvas(block, {
-        scale: 2,
-        useCORS: false,
-        allowTaint: true,
-        backgroundColor: '#ffffff',
-        logging: false,
-        imageTimeout: 5000,
-        ignoreElements: (el) => el?.tagName === 'IMG' && !el?.complete,
-      })
+      let canvas = null
+      try {
+        canvas = await html2canvas(block, {
+          scale: 2,
+          useCORS: false,
+          allowTaint: true,
+          backgroundColor: '#ffffff',
+          logging: false,
+          imageTimeout: 5000,
+          ignoreElements: (el) => {
+            if (el?.tagName === 'IMG' && !el?.complete) return true
+            return false
+          },
+        })
+      } catch (canvasErr) {
+        // إعادة المحاولة بدون عناصر SVG إن كان هناك عنصر SVG يسبب تعثراً في html2canvas
+        canvas = await html2canvas(block, {
+          scale: 1.5,
+          useCORS: false,
+          allowTaint: true,
+          backgroundColor: '#ffffff',
+          logging: false,
+          imageTimeout: 5000,
+          ignoreElements: (el) => {
+            if (el?.tagName === 'IMG' && !el?.complete) return true
+            if (el?.tagName === 'svg' || el?.tagName === 'SVG') return true
+            return false
+          },
+        })
+        if (!canvas && canvasErr) throw canvasErr
+      }
 
-      if (!canvas.width || !canvas.height) continue
+      if (!canvas || !canvas.width || !canvas.height) continue
 
       const blockHeightMm = (canvas.height * usableWidth) / canvas.width
       const imgData = canvas.toDataURL('image/jpeg', 0.94)
