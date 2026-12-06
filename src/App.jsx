@@ -9,6 +9,7 @@ import Maintenance from './pages/Maintenance'
 import Invoices from './pages/Invoices'
 import Reports from './pages/Reports'
 import { ToastHost, toast } from './components/Toast'
+import { saveBlobFile } from './lib/localExcel'
 
 const NAV = [
   { to: '/', label: 'المنتجات', icon: Boxes, hint: 'كل ما على الرف وأرصدته' },
@@ -280,26 +281,23 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
   }
 
   async function downloadJsonFile(jsonText, fileName) {
-    await saveBackupViaCapacitorIfAvailable(jsonText, fileName)
+    const savedNative = await saveBackupViaCapacitorIfAvailable(jsonText, fileName)
     const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = fileName
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1200)
+    const res = await saveBlobFile(blob, fileName, 'application/json;charset=utf-8')
+    if (savedNative && res === 'aborted') return 'saved'
+    return res
   }
 
   async function handleDownloadJson() {
     setBusy(true)
     try {
       const { jsonText, fileName } = await buildBackupPayload()
-      await downloadJsonFile(jsonText, fileName)
-      notifySuccess(`تم إنشاء وتصدير النسخة الاحتياطية: ${fileName}`)
-    } catch {
-      notifyError('تعذّر تصدير النسخة الاحتياطية')
+      const res = await downloadJsonFile(jsonText, fileName)
+      if (res !== 'aborted') {
+        notifySuccess(`تم إنشاء وتصدير النسخة الاحتياطية: ${fileName}`)
+      }
+    } catch (err) {
+      notifyError(err?.message || 'تعذّر تصدير النسخة الاحتياطية')
     } finally {
       setBusy(false)
     }
@@ -350,8 +348,8 @@ function UiSettingsModal({ open, onClose, ui, onChange, onReset }) {
       const mailtoUrl = `mailto:${toParam}?subject=${subject}&body=${encodeURIComponent(bodyRaw)}`
       window.location.href = mailtoUrl
       notifySuccess(`تم تجهيز النسخة (${fileName}) وفتح البريد`)
-    } catch {
-      notifyError('تعذّر تجهيز النسخة الاحتياطية للبريد')
+    } catch (err) {
+      notifyError(err?.message || 'تعذّر تجهيز النسخة الاحتياطية للبريد')
     } finally {
       setBusy(false)
     }
