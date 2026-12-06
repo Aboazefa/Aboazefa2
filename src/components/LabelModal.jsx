@@ -241,6 +241,7 @@ export default function LabelModal({ open, product, onClose }) {
                       flexDirection: 'column',
                       alignItems: 'center',
                       gap: '3px',
+                      overflow: 'hidden',
                       breakInside: 'avoid',
                       pageBreakInside: 'avoid',
                       boxSizing: 'border-box',
@@ -249,15 +250,15 @@ export default function LabelModal({ open, product, onClose }) {
                     <div
                       style={{
                         fontFamily: "'Tajawal', 'IBM Plex Sans Arabic', sans-serif",
-                        fontSize: '11.5px',
+                        fontSize: '12px',
                         fontWeight: 700,
                         color: '#111111',
                         textAlign: 'center',
-                        lineHeight: 1.2,
-                        maxHeight: '28px',
+                        lineHeight: 1.35,
+                        minHeight: '26px',
                         maxWidth: '100%',
-                        overflow: 'hidden',
                         width: '100%',
+                        wordBreak: 'break-word',
                       }}
                     >
                       {name}
