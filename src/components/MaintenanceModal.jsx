@@ -74,16 +74,27 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
   }
 
   function setQtyAt(index, value) {
+    setError('')
     setLowStockAlerts([])
     setLines((prev) => prev.map((l, i) => (i === index ? { ...l, qty: value } : l)))
   }
 
   function removeAt(index) {
+    setError('')
     setLowStockAlerts([])
     setLines((prev) => prev.filter((_, i) => i !== index))
   }
 
   const total = lines.reduce((a, l) => a + parseNum(l.qty), 0)
+
+  const hasOverStock = useMemo(() => {
+    return lines.some((l) => {
+      const p = productMap.get(l.productId)
+      const amount = parseNum(l.qty)
+      if (!p || amount <= 0) return false
+      return amount > qtyOf(p)
+    })
+  }, [lines, productMap])
 
   async function save(forceConfirm = false) {
     setError('')
@@ -145,6 +156,23 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
         }
       })
       const addedQty = addedItems.reduce((a, l) => a + l.qty, 0)
+
+      // التحقق الفعلي من الأرصدة الحالية قبل إنشاء الفاتورة أو تعديلها
+      const verifiedItems = []
+      for (const l of addedItems) {
+        let before = qtyOf(productMap.get(l.productId))
+        try {
+          const fresh = await db.get('products', l.productId)
+          if (fresh) before = num(fresh.qty)
+        } catch {
+          // يستخدم الرصيد المعروض عند تعذر القراءة المباشرة
+        }
+        if (l.qty > before) {
+          setError(`الكمية المطلوبة من «${l.productName}» (${fmtNum(l.qty)}) أكبر من الرصيد المتاح (${fmtNum(before)} ${l.unit})`)
+          return
+        }
+        verifiedItems.push({ ...l, before, after: before - l.qty })
+      }
 
       let targetId = existingDoc?.id || ''
       let docNo = existingDoc?.docNo || ''
@@ -251,27 +279,20 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
       ].filter(Boolean).join(' · ')
 
       const moves = []
-      for (const l of addedItems) {
-        let before = qtyOf(productMap.get(l.productId))
-        try {
-          const fresh = await db.get('products', l.productId)
-          if (fresh) before = num(fresh.qty)
-        } catch (e) { /* يستخدم الرصيد المعروض */ }
-
-        const after = before - l.qty
-        await db.update('products', l.productId, { qty: after })
+      for (const item of verifiedItems) {
+        await db.update('products', item.productId, { qty: item.after })
 
         moves.push({
-          productId: l.productId,
-          productName: l.productName,
-          barcode: l.barcode,
-          unit: l.unit,
+          productId: item.productId,
+          productName: item.productName,
+          barcode: item.barcode,
+          unit: item.unit,
           type: 'issue',
           typeLabel: MOVE_TYPES.issue.label,
-          qty: l.qty,
-          signed: -l.qty,
-          before,
-          after,
+          qty: item.qty,
+          signed: -item.qty,
+          before: item.before,
+          after: item.after,
           note: moveNote,
           day: moveDay,
           at,
@@ -323,7 +344,7 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
               className="btn flex-1 text-white"
               style={{ backgroundColor: '#b4622a' }}
               onClick={() => save(true)}
-              disabled={busy}
+              disabled={busy || hasOverStock}
             >
               {busy ? <Loader2 size={16} className="animate-spin" /> : <AlertTriangle size={16} />}
               تأكيد الصرف رغم التنبيه
@@ -337,7 +358,12 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
               </p>
               <p className="num font-display font-extrabold text-[16px] text-primary leading-tight">{fmtNum(total)}</p>
             </div>
-            <button className="btn btn-primary flex-1" onClick={() => save(false)} disabled={busy || !products.length}>
+            <button
+              type="button"
+              className="btn btn-primary flex-1"
+              onClick={() => save(false)}
+              disabled={busy || !products.length || hasOverStock}
+            >
               {busy ? <Loader2 size={16} className="animate-spin" /> : <Wrench size={16} />}
               {busy ? 'جارٍ الحفظ…' : isAppend ? 'تأكيد إضافة السحب' : 'حفظ الفاتورة'}
             </button>
@@ -407,6 +433,7 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
                 ) : (
                   filtered.map((p) => (
                     <button
+                      type="button"
                       key={p.id}
                       onClick={() => addProduct(p)}
                       className="w-full text-start px-3 py-2 hover:bg-primary/[0.04] flex items-center justify-between gap-3"
@@ -461,6 +488,7 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
                       />
                       <span className="text-[10.5px] text-primary/40 shrink-0 w-8">{unitOf(p)}</span>
                       <button
+                        type="button"
                         onClick={() => removeAt(i)}
                         aria-label="حذف الصنف"
                         className="w-9 h-9 grid place-items-center rounded-xl bg-[#b3261e]/8 text-[#b3261e]/70 shrink-0"
@@ -524,4 +552,4 @@ export default function MaintenanceModal({ open, onClose, products = [], docs = 
       />
     </Modal>
   )
-                }
+}
