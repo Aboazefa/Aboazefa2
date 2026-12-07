@@ -234,9 +234,9 @@ export default function LabelModal({ open, product, onClose }) {
                   <div
                     key={i}
                     style={{
-                      border: '1px solid #d9d3c5',
+                      border: '1px dashed #c8c2b4',
                       borderRadius: '10px',
-                      padding: '10px 10px 8px',
+                      padding: '10px 12px 8px',
                       backgroundColor: '#ffffff',
                       display: 'flex',
                       flexDirection: 'column',
@@ -264,13 +264,13 @@ export default function LabelModal({ open, product, onClose }) {
                     >
                       {name}
                     </div>
-                    <Barcode value={code} height={56} />
+                    <Barcode value={code} height={58} />
                     <div
                       dir="ltr"
                       style={{
                         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                        fontSize: '12.5px',
-                        fontWeight: 600,
+                        fontSize: '13px',
+                        fontWeight: 700,
                         letterSpacing: '1px',
                         color: '#000000',
                       }}
