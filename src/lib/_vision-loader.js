@@ -50,6 +50,44 @@ export function openCamera(camera = 'front') {
   })
 }
 
+/**
+ * Open the device camera tuned for barcode scanning (higher resolution + continuous focus when supported).
+ * @param {'front'|'back'} camera - Which camera to use
+ * @returns {Promise<MediaStream>}
+ */
+export async function openBarcodeCamera(camera = 'back') {
+  const facingMode = camera === 'back' ? 'environment' : 'user'
+  let stream
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode,
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
+      audio: false,
+    })
+  } catch {
+    stream = await openCamera(camera)
+  }
+
+  const [track] = stream.getVideoTracks()
+  if (track && typeof track.applyConstraints === 'function') {
+    const caps = typeof track.getCapabilities === 'function' ? track.getCapabilities() : {}
+    const advanced = []
+    if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+      advanced.push({ focusMode: 'continuous' })
+    }
+    if (advanced.length) {
+      try {
+        await track.applyConstraints({ advanced })
+      } catch (_) {}
+    }
+  }
+
+  return stream
+}
+
 // ─────────────────────────────────────────────
 // MediaPipe vision module loader (singleton)
 // ─────────────────────────────────────────────
@@ -70,7 +108,6 @@ export function loadVisionModule() {
   console.log('[vision] loading MediaPipe vision module from CDN...')
 
   async function attemptLoad() {
-    // Method 1: dynamic import (fastest, works on desktop + modern mobile)
     try {
       console.log('[vision] trying dynamic import...')
       const mod = await import(/* @vite-ignore */ VISION_CDN)
@@ -80,7 +117,6 @@ export function loadVisionModule() {
       console.warn('[vision] dynamic import failed: ' + e.message + ' — trying script tag fallback')
     }
 
-    // Method 2: inline <script type="module"> (better compat on mobile browsers)
     return new Promise((resolve, reject) => {
       const cbId = '__mp_' + Math.random().toString(36).slice(2)
 
