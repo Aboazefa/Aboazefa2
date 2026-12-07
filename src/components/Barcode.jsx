@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { encodeCode128B } from '../barcode-code'
 
-export default function Barcode({ value, height = 56, className = '', style }) {
+export default function Barcode({ value, height = 58, className = '', style }) {
   const cleanValue = String(value ?? '').trim()
   const enc = useMemo(() => encodeCode128B(cleanValue), [cleanValue])
 
@@ -27,13 +27,14 @@ export default function Barcode({ value, height = 56, className = '', style }) {
     )
   }
 
-  const quietZone = 10
+  // هامش أبيض جانبي كافٍ (Quiet Zone) لضمان التقاط بداية ونهاية Code 128 بدقة
+  const quietZone = 14
   const viewBoxWidth = enc.total + quietZone * 2
 
   let x = quietZone
   const rects = enc.bars.map((b, i) => {
     const node = b.bar ? (
-      <rect key={i} x={x} y={0} width={b.w} height={1} fill="#000000" />
+      <rect key={i} x={x} y={0.04} width={b.w} height={0.92} fill="#000000" />
     ) : null
     x += b.w
     return node
@@ -44,8 +45,9 @@ export default function Barcode({ value, height = 56, className = '', style }) {
       style={{
         width: '100%',
         backgroundColor: '#ffffff',
-        padding: '2px 6px',
-        borderRadius: 4,
+        padding: '3px 8px',
+        borderRadius: 6,
+        border: '1px solid #ece8de',
         boxSizing: 'border-box',
       }}
     >
