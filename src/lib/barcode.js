@@ -10,7 +10,7 @@
  * repeats of the same EAN would double-add.
  */
 
-import { openCamera, isSupported as cameraSupported, withTimeout } from './_vision-loader'
+import { openBarcodeCamera, isSupported as cameraSupported, withTimeout } from './_vision-loader'
 
 const ZXING_CDN = 'https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/+esm'
 const ZXING_LOAD_TIMEOUT_MS = 60000
@@ -43,7 +43,6 @@ function loadZxing() {
     } catch (e) {
       console.warn('[barcode] dynamic import failed: ' + e.message + ' — trying script tag fallback')
     }
-    // Inline <script type="module"> fallback (better compat on older mobile Safari)
     return new Promise((resolve, reject) => {
       const cbId = '__zx_' + Math.random().toString(36).slice(2)
       window[cbId] = (mod) => { delete window[cbId]; resolve(mod) }
@@ -77,39 +76,30 @@ function makeVideo(stream) {
 
 function makeEmitter() {
   let callback = null
-  const lastFired = new Map() // value -> ts
+  const lastFired = new Map()
   return {
     onResult(fn) { callback = fn },
     fire(value, format) {
-      if (!value) return
+      const normalized = String(value ?? '').trim()
+      if (!normalized) return
       const now = Date.now()
-      const last = lastFired.get(value) || 0
+      const last = lastFired.get(normalized) || 0
       if (now - last < RESCAN_COOLDOWN_MS) return
-      lastFired.set(value, now)
-      if (callback) callback({ value, format: format || 'unknown' })
+      lastFired.set(normalized, now)
+      if (callback) callback({ value: normalized, format: format || 'unknown' })
     },
   }
 }
 
 export const barcode = {
-  /** Camera + (native detector or WASM fallback) availability. */
   isSupported: cameraSupported,
 
-  /**
-   * Start scanning. Returns a detector: { video, onResult(fn), stop() }.
-   * onResult fires once per newly seen code: ({ value, format }).
-   *
-   * @param {object} [options]
-   * @param {'front'|'back'} [options.camera='back'] - barcode scanning wants the back camera
-   * @param {string[]} [options.formats] - native-detector format names (best effort on the fallback)
-   * @param {function} [options.onProgress] - loading-step callback for UI status text
-   */
   async scan({ camera = 'back', formats = DEFAULT_FORMATS, onProgress } = {}) {
     const progress = (t) => { if (onProgress) onProgress(t) }
 
     if (hasNativeDetector()) {
       progress('Opening camera…')
-      const stream = await openCamera(camera)
+      const stream = await openBarcodeCamera(camera)
       const video = makeVideo(stream)
       await video.play()
       console.log('[barcode] native BarcodeDetector, camera ' + video.videoWidth + 'x' + video.videoHeight)
@@ -126,8 +116,6 @@ export const barcode = {
       let busy = false
       let rafId = null
 
-      // BarcodeDetector.detect is async — own loop with an in-flight guard
-      // (the shared createDetectionLoop expects a synchronous detectFn).
       function tick() {
         if (stopped) return
         if (!busy && video.readyState >= 2) {
@@ -157,11 +145,10 @@ export const barcode = {
       }
     }
 
-    // Fallback: ZXing drives its own decode loop via decodeFromStream.
     progress('Loading barcode reader…')
     const zxing = await loadZxing()
     progress('Opening camera…')
-    const stream = await openCamera(camera)
+    const stream = await openBarcodeCamera(camera)
     const video = makeVideo(stream)
 
     const reader = new zxing.BrowserMultiFormatReader()
