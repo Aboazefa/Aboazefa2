@@ -14,7 +14,7 @@ import { openBarcodeCamera, isSupported as cameraSupported, withTimeout } from '
 
 const ZXING_CDN = 'https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/+esm'
 const ZXING_LOAD_TIMEOUT_MS = 60000
-const RESCAN_COOLDOWN_MS = 1500
+const RESCAN_COOLDOWN_MS = 1200
 
 const DEFAULT_FORMATS = [
   'qr_code', 'ean_13', 'ean_8', 'code_128', 'code_39',
