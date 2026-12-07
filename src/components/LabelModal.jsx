@@ -52,7 +52,7 @@ export default function LabelModal({ open, product, onClose }) {
   }
 
   async function generate() {
-    const next = generateBarcode()
+    const next = String(generateBarcode() || '').trim()
     setCode(next)
     setDraft(next)
     setEditing(false)
@@ -64,6 +64,7 @@ export default function LabelModal({ open, product, onClose }) {
     const next = String(draft || '').trim()
     if (!next) { setEditing(false); return }
     setCode(next)
+    setDraft(next)
     setEditing(false)
     await persist(next)
     toast('حُفظ الباركود في المنتج')
@@ -263,7 +264,7 @@ export default function LabelModal({ open, product, onClose }) {
                     >
                       {name}
                     </div>
-                    <Barcode value={code} height={48} />
+                    <Barcode value={code} height={56} />
                     <div
                       dir="ltr"
                       style={{
@@ -291,10 +292,12 @@ export default function LabelModal({ open, product, onClose }) {
           open={scanOpen}
           onClose={() => setScanOpen(false)}
           onScan={async (value) => {
+            const cleaned = String(value || '').trim()
+            if (!cleaned) return
             setScanOpen(false)
-            setCode(value)
-            setDraft(value)
-            await persist(value)
+            setCode(cleaned)
+            setDraft(cleaned)
+            await persist(cleaned)
             toast('حُفظ الباركود الممسوح في المنتج')
           }}
           title="مسح باركود المنتج"
