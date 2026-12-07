@@ -51,23 +51,29 @@ export function openCamera(camera = 'front') {
 }
 
 /**
- * Open the device camera tuned for barcode scanning (higher resolution + continuous focus when supported).
+ * Open the device camera tuned for barcode scanning:
+ * higher resolution fallback chain + continuous autofocus + gentle zoom if supported.
  * @param {'front'|'back'} camera - Which camera to use
  * @returns {Promise<MediaStream>}
  */
 export async function openBarcodeCamera(camera = 'back') {
   const facingMode = camera === 'back' ? 'environment' : 'user'
-  let stream
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode,
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-      },
-      audio: false,
-    })
-  } catch {
+  let stream = null
+
+  const profiles = [
+    { video: { facingMode, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
+    { video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+    { video: { facingMode, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
+  ]
+
+  for (const constraints of profiles) {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(constraints)
+      break
+    } catch (_) {}
+  }
+
+  if (!stream) {
     stream = await openCamera(camera)
   }
 
@@ -75,9 +81,18 @@ export async function openBarcodeCamera(camera = 'back') {
   if (track && typeof track.applyConstraints === 'function') {
     const caps = typeof track.getCapabilities === 'function' ? track.getCapabilities() : {}
     const advanced = []
+
     if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
       advanced.push({ focusMode: 'continuous' })
     }
+
+    if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
+      const targetZoom = Math.min(caps.zoom.max, Math.max(caps.zoom.min, 1.35))
+      if (targetZoom > caps.zoom.min) {
+        advanced.push({ zoom: targetZoom })
+      }
+    }
+
     if (advanced.length) {
       try {
         await track.applyConstraints({ advanced })
