@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -13,13 +13,18 @@ import {
   StickyNote,
   Clock,
   Layers,
+  Download,
+  Loader2,
 } from 'lucide-react'
 import { db } from '../lib/db'
 import { useLive } from '../lib/useLive'
+import { createPdfBlobFromElement } from '../lib/pdfReport'
 import MovementModal from '../components/MovementModal'
 import Confirm from '../components/Confirm'
 import { toast } from '../components/Toast'
 import { MOVE_TYPES, dayLabel, daysAgoStr, dirOf, fmtDate, fmtNum, fmtTime, num, todayStr } from '../utils'
+
+const BANNER_SRC = '/clean-water-banner.jpg'
 
 const ICONS = { in: ArrowDownLeft, out: ArrowUpRight, count: ClipboardCheck, return: RotateCcw, issue: Wrench }
 
@@ -42,6 +47,10 @@ function moveLine(m, doc) {
 }
 
 function MovementDetailsModal({ movement, doc, onClose, onRequestUndo }) {
+  const printRef = useRef(null)
+  const [downloading, setDownloading] = useState(false)
+  const [bannerOk, setBannerOk] = useState(true)
+
   if (!movement) return null
 
   const t = MOVE_TYPES[movement.type] || MOVE_TYPES.in
@@ -51,6 +60,37 @@ function MovementDetailsModal({ movement, doc, onClose, onRequestUndo }) {
   const party = String(movement.party || doc?.party || '').trim()
   const docNo = String(movement.docNo || doc?.docNo || '').trim()
   const note = String(movement.note || '').trim()
+
+  async function handleDownloadPdf() {
+    if (!printRef.current || downloading) return
+    setDownloading(true)
+    try {
+      const pdfBlob = await createPdfBlobFromElement(printRef.current)
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onloadend = () => resolve(String(reader.result || ''))
+        reader.onerror = () => reject(new Error('تعذّر قراءة ملف PDF'))
+        reader.readAsDataURL(pdfBlob)
+      })
+
+      const safeName = String(movement.productName || 'حركة').replace(/[^\w\u0600-\u06FF-]+/g, '_')
+      const safeDay = String(movement.day || todayStr()).replace(/[^\d-]+/g, '')
+      const fileName = `تفاصيل-حركة_${safeName}_${safeDay}.pdf`
+      const a = document.createElement('a')
+      a.href = dataUrl
+      a.download = fileName
+      a.rel = 'noopener'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+
+      toast('تم إرسال أمر تنزيل تفاصيل الحركة PDF')
+    } catch (e) {
+      toast(e?.message || e?.say || 'تعذّر إنشاء ملف PDF', 'error')
+    } finally {
+      setDownloading(false)
+    }
+  }
 
   return (
     <div
@@ -88,69 +128,91 @@ function MovementDetailsModal({ movement, doc, onClose, onRequestUndo }) {
           </button>
         </div>
 
-        <div className="grid grid-cols-3 gap-2">
-          <div className="rounded-xl bg-primary/5 border border-primary/10 p-2.5 text-center">
-            <p className="text-[10.5px] text-primary/50">الكمية</p>
-            <p className="num font-display font-extrabold text-[16px] mt-0.5" style={{ color: t.color }}>
-              {sign}{fmtNum(movement.qty)}
-            </p>
-            <p className="text-[10.5px] text-primary/45">{movement.unit || ''}</p>
-          </div>
-          <div className="rounded-xl bg-primary/5 border border-primary/10 p-2.5 text-center">
-            <p className="text-[10.5px] text-primary/50">الرصيد قبل</p>
-            <p className="num font-display font-bold text-[16px] text-primary/80 mt-0.5">
-              {fmtNum(movement.before)}
-            </p>
-            <p className="text-[10.5px] text-primary/45">{movement.unit || ''}</p>
-          </div>
-          <div className="rounded-xl bg-primary/5 border border-primary/10 p-2.5 text-center">
-            <p className="text-[10.5px] text-primary/50">الرصيد بعد</p>
-            <p className="num font-display font-extrabold text-[16px] text-primary mt-0.5">
-              {fmtNum(movement.after)}
-            </p>
-            <p className="text-[10.5px] text-primary/45">{movement.unit || ''}</p>
-          </div>
-        </div>
-
-        <div className="space-y-2.5 text-xs">
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/10 px-3 py-2 bg-white/60">
-            <span className="flex items-center gap-1.5 text-primary/60">
-              <Clock size={14} /> التاريخ والوقت
-            </span>
-            <span className="num font-semibold text-primary">
-              {rawDate ? `${fmtDate(rawDate)} · ${fmtTime(rawDate)}` : '—'}
-            </span>
-          </div>
-
-          {party ? (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/10 px-3 py-2 bg-white/60">
-              <span className="flex items-center gap-1.5 text-primary/60">
-                <Layers size={14} /> الجهة / المستفيد
-              </span>
-              <span className="font-semibold text-primary">{party}</span>
+        <div ref={printRef} className="bg-white rounded-2xl p-3.5 border border-primary/10 space-y-3.5">
+          {bannerOk ? (
+            <div className="w-full overflow-hidden rounded-xl border border-primary/10">
+              <img
+                src={BANNER_SRC}
+                alt="Clean Water"
+                className="w-full h-12 object-cover block"
+                onError={() => setBannerOk(false)}
+              />
             </div>
           ) : null}
 
-          {docNo ? (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/10 px-3 py-2 bg-white/60">
-              <span className="flex items-center gap-1.5 text-primary/60">
-                <FileText size={14} /> رقم الفاتورة
-              </span>
-              <span className="num font-semibold text-primary">{docNo}</span>
-            </div>
-          ) : null}
+          <div className="border-b border-primary/10 pb-2">
+            <p className="font-display font-extrabold text-[15px] text-primary">
+              {movement.productName || 'منتج'}
+            </p>
+            <p className="text-xs font-semibold mt-0.5" style={{ color: t.color }}>
+              {t.label || movement.type}
+            </p>
+          </div>
 
-          <div className="rounded-xl border border-primary/10 px-3 py-2.5 bg-white/60">
-            <p className="flex items-center gap-1.5 text-primary/60 mb-1">
-              <StickyNote size={14} /> الملاحظات
-            </p>
-            <p className="text-[12.5px] text-primary leading-relaxed whitespace-pre-wrap break-words">
-              {note || 'لا توجد ملاحظات مسجّلة على هذه الحركة.'}
-            </p>
+          <div className="grid grid-cols-3 gap-2">
+            <div className="rounded-xl bg-primary/5 border border-primary/10 p-2.5 text-center">
+              <p className="text-[10.5px] text-primary/50">الكمية</p>
+              <p className="num font-display font-extrabold text-[16px] mt-0.5" style={{ color: t.color }}>
+                {sign}{fmtNum(movement.qty)}
+              </p>
+              <p className="text-[10.5px] text-primary/45">{movement.unit || ''}</p>
+            </div>
+            <div className="rounded-xl bg-primary/5 border border-primary/10 p-2.5 text-center">
+              <p className="text-[10.5px] text-primary/50">الرصيد قبل</p>
+              <p className="num font-display font-bold text-[16px] text-primary/80 mt-0.5">
+                {fmtNum(movement.before)}
+              </p>
+              <p className="text-[10.5px] text-primary/45">{movement.unit || ''}</p>
+            </div>
+            <div className="rounded-xl bg-primary/5 border border-primary/10 p-2.5 text-center">
+              <p className="text-[10.5px] text-primary/50">الرصيد بعد</p>
+              <p className="num font-display font-extrabold text-[16px] text-primary mt-0.5">
+                {fmtNum(movement.after)}
+              </p>
+              <p className="text-[10.5px] text-primary/45">{movement.unit || ''}</p>
+            </div>
+          </div>
+
+          <div className="space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/10 px-3 py-2 bg-white">
+              <span className="flex items-center gap-1.5 text-primary/60">
+                <Clock size={14} /> التاريخ والوقت
+              </span>
+              <span className="num font-semibold text-primary">
+                {rawDate ? `${fmtDate(rawDate)} · ${fmtTime(rawDate)}` : '—'}
+              </span>
+            </div>
+
+            {party ? (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/10 px-3 py-2 bg-white">
+                <span className="flex items-center gap-1.5 text-primary/60">
+                  <Layers size={14} /> الجهة / المستفيد
+                </span>
+                <span className="font-semibold text-primary">{party}</span>
+              </div>
+            ) : null}
+
+            {docNo ? (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/10 px-3 py-2 bg-white">
+                <span className="flex items-center gap-1.5 text-primary/60">
+                  <FileText size={14} /> رقم الفاتورة
+                </span>
+                <span className="num font-semibold text-primary">{docNo}</span>
+              </div>
+            ) : null}
+
+            <div className="rounded-xl border border-primary/10 px-3 py-2.5 bg-white">
+              <p className="flex items-center gap-1.5 text-primary/60 mb-1">
+                <StickyNote size={14} /> الملاحظات
+              </p>
+              <p className="text-[12.5px] text-primary leading-relaxed whitespace-pre-wrap break-words">
+                {note || 'لا توجد ملاحظات مسجّلة على هذه الحركة.'}
+              </p>
+            </div>
           </div>
         </div>
 
-        <div className="pt-2 border-t border-primary/10 flex items-center justify-between gap-2">
+        <div className="pt-2 border-t border-primary/10 flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => {
@@ -158,12 +220,25 @@ function MovementDetailsModal({ movement, doc, onClose, onRequestUndo }) {
               onRequestUndo(movement)
             }}
             className="btn btn-ghost text-xs text-[#b4622a]"
+            disabled={downloading}
           >
             <RotateCcw size={14} /> تراجع عن الحركة
           </button>
-          <button type="button" onClick={onClose} className="btn btn-primary text-xs">
-            إغلاق
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              disabled={downloading}
+              className="btn text-xs text-white"
+              style={{ backgroundColor: '#1f7a5c' }}
+            >
+              {downloading ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+              <span>تنزيل PDF</span>
+            </button>
+            <button type="button" onClick={onClose} className="btn btn-primary text-xs" disabled={downloading}>
+              إغلاق
+            </button>
+          </div>
         </div>
       </div>
     </div>
