@@ -1,12 +1,6 @@
 import { jsPDF } from 'jspdf'
 import html2canvas from 'html2canvas'
 
-const BANNER_PATHS = [
-  '/clean-water-banner.jpg',
-  'clean-water-banner.jpg',
-  './clean-water-banner.jpg',
-]
-
 function waitFrames(count = 2) {
   return new Promise((resolve) => {
     let i = 0
@@ -19,66 +13,62 @@ function waitFrames(count = 2) {
   })
 }
 
-function getCandidateUrls() {
-  const urls = []
-  if (typeof document !== 'undefined' && document.baseURI) {
-    try {
-      urls.push(new URL('clean-water-banner.jpg', document.baseURI).href)
-    } catch (_) {}
+function imageElementToDataUrl(imgEl) {
+  try {
+    if (!imgEl || !imgEl.complete) return null
+    const w = imgEl.naturalWidth || imgEl.width
+    const h = imgEl.naturalHeight || imgEl.height
+    if (!w || !h) return null
+
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+
+    ctx.drawImage(imgEl, 0, 0, w, h)
+    return {
+      dataUrl: canvas.toDataURL('image/jpeg', 0.9),
+      naturalWidth: w,
+      naturalHeight: h,
+    }
+  } catch (_) {
+    return null
   }
-  if (typeof window !== 'undefined' && window.location?.origin) {
-    urls.push(`${window.location.origin}/clean-water-banner.jpg`)
-  }
-  for (const p of BANNER_PATHS) {
-    if (!urls.includes(p)) urls.push(p)
-  }
-  return urls
 }
 
-function tryLoadSingleBanner(url) {
-  return new Promise((resolve) => {
-    const img = new Image()
-    img.crossOrigin = 'anonymous'
-    const timer = setTimeout(() => resolve(null), 4000)
+function createFallbackBannerDataUrl() {
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1200
+    canvas.height = 180
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
 
-    img.onload = () => {
-      clearTimeout(timer)
-      try {
-        const w = img.naturalWidth || img.width
-        const h = img.naturalHeight || img.height
-        if (!w || !h) return resolve(null)
-        const canvas = document.createElement('canvas')
-        canvas.width = w
-        canvas.height = h
-        const ctx = canvas.getContext('2d')
-        if (!ctx) return resolve(null)
-        ctx.drawImage(img, 0, 0, w, h)
-        resolve({
-          dataUrl: canvas.toDataURL('image/jpeg', 0.92),
-          naturalWidth: w,
-          naturalHeight: h,
-        })
-      } catch (_) {
-        resolve(null)
-      }
+    const grad = ctx.createLinearGradient(0, 0, canvas.width, 0)
+    grad.addColorStop(0, '#0f4c5c')
+    grad.addColorStop(1, '#1f7a5c')
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+
+    ctx.fillStyle = '#ffffff'
+    ctx.font = 'bold 42px sans-serif'
+    ctx.textAlign = 'right'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('Clean Water', canvas.width - 48, canvas.height / 2 - 14)
+
+    ctx.fillStyle = 'rgba(255,255,255,0.82)'
+    ctx.font = '24px sans-serif'
+    ctx.fillText('تقرير معتمد — Clean Water', canvas.width - 48, canvas.height / 2 + 28)
+
+    return {
+      dataUrl: canvas.toDataURL('image/jpeg', 0.9),
+      naturalWidth: canvas.width,
+      naturalHeight: canvas.height,
     }
-
-    img.onerror = () => {
-      clearTimeout(timer)
-      resolve(null)
-    }
-
-    img.src = url
-  })
-}
-
-async function loadBannerDataUrl() {
-  const candidates = getCandidateUrls()
-  for (const url of candidates) {
-    const info = await tryLoadSingleBanner(url)
-    if (info?.dataUrl) return info
+  } catch (_) {
+    return null
   }
-  return null
 }
 
 function drawPageHeaderBanner(pdf, bannerInfo, marginX, topY, usableWidth) {
@@ -86,7 +76,6 @@ function drawPageHeaderBanner(pdf, bannerInfo, marginX, topY, usableWidth) {
     return 0
   }
   const ratio = bannerInfo.naturalHeight / bannerInfo.naturalWidth
-  // ارتفاع منخفض وعريض لعدم استهلاك مساحة الجدول
   const bannerHeightMm = Math.min(20, Math.max(12, usableWidth * ratio))
   pdf.addImage(
     bannerInfo.dataUrl,
@@ -101,7 +90,7 @@ function drawPageHeaderBanner(pdf, bannerInfo, marginX, topY, usableWidth) {
   return bannerHeightMm + 3
 }
 
-async function waitForCloneImages(root) {
+async function waitForImages(root) {
   const imgs = Array.from(root.querySelectorAll('img'))
   if (!imgs.length) return
   await Promise.all(
@@ -110,9 +99,9 @@ async function waitForCloneImages(root) {
         new Promise((resolve) => {
           if (img.complete && img.naturalWidth > 0) return resolve()
           const done = () => resolve()
-          const t = setTimeout(done, 3500)
-          img.addEventListener('load', () => { clearTimeout(t); done() }, { once: true })
-          img.addEventListener('error', () => { clearTimeout(t); done() }, { once: true })
+          const timer = setTimeout(done, 2500)
+          img.addEventListener('load', () => { clearTimeout(timer); done() }, { once: true })
+          img.addEventListener('error', () => { clearTimeout(timer); done() }, { once: true })
         })
     )
   )
@@ -128,9 +117,16 @@ export async function createPdfBlobFromElement(element) {
       await document.fonts.ready
     } catch (_) {}
   }
+
+  await waitForImages(element)
   await waitFrames(2)
 
-  const bannerInfo = await loadBannerDataUrl()
+  // نحاول أولاً التقاط صورة الشعار مباشرة من العنصر الظاهر في الصفحة أو المعاينة
+  const domBannerImg =
+    element.querySelector('img[src*="clean-water-banner"]') ||
+    document.querySelector('img[src*="clean-water-banner"]')
+
+  const bannerInfo = imageElementToDataUrl(domBannerImg) || createFallbackBannerDataUrl()
 
   const pdf = new jsPDF({
     orientation: 'portrait',
@@ -175,7 +171,7 @@ export async function createPdfBlobFromElement(element) {
 
   clone.querySelectorAll('button, [data-no-pdf="true"]').forEach((el) => el.remove())
 
-  // إزالة بنر الشعار المضمّن داخل المعاينة حتى لا يتكرر مع ترويسة PDF العريضة
+  // إزالة البنر المكرر داخل المعاينة حتى لا يتكرر مع ترويسة PDF
   clone.querySelectorAll('img').forEach((img) => {
     const src = String(img.getAttribute('src') || '')
     if (src.includes('clean-water-banner')) {
@@ -220,7 +216,6 @@ export async function createPdfBlobFromElement(element) {
   document.body.appendChild(wrapper)
 
   try {
-    await waitForCloneImages(clone)
     await waitFrames(2)
 
     const blocks = Array.from(clone.children).filter((el) => {
