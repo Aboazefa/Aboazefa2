@@ -83,6 +83,7 @@ function sectionMeta(sectionKey) {
     return {
       key: 'pvc',
       label: 'PVC',
+      fileSlug: 'PVC',
       badgeClass: 'bg-[#1b6ca8]/10 text-[#1b6ca8] border-[#1b6ca8]/20',
     }
   }
@@ -90,12 +91,22 @@ function sectionMeta(sectionKey) {
     return {
       key: 'pumps',
       label: 'مضخات',
+      fileSlug: 'مضخات',
       badgeClass: 'bg-[#0f766e]/10 text-[#0f766e] border-[#0f766e]/20',
     }
   }
+  if (sectionKey === 'others') {
+    return {
+      key: 'others',
+      label: 'باقي الأصناف',
+      fileSlug: 'باقي-الأصناف',
+      badgeClass: 'bg-primary/7 text-primary/70 border-primary/12',
+    }
+  }
   return {
-    key: 'others',
-    label: 'باقي الأصناف',
+    key: 'all',
+    label: 'كامل المستودع',
+    fileSlug: 'كامل-المستودع',
     badgeClass: 'bg-primary/7 text-primary/70 border-primary/12',
   }
 }
@@ -114,27 +125,204 @@ function cartonSizeOf(product) {
 function formatCartonsEquivalent(qty, cartonSize) {
   if (!cartonSize || cartonSize <= 0) return ''
   const exact = Number(qty || 0) / cartonSize
-  const rounded = Math.abs(exact - Math.round(exact)) < 0.001
-    ? String(Math.round(exact))
-    : exact.toFixed(2).replace(/\.?0+$/, '')
+  const rounded =
+    Math.abs(exact - Math.round(exact)) < 0.001
+      ? String(Math.round(exact))
+      : exact.toFixed(2).replace(/\.?0+$/, '')
   return `${fmtNum(rounded)} كرتونة`
 }
 
-function InventoryExportModal({ open, products, onClose }) {
+function SectionInventoryPdfSheet({ sheetRef, sectionKey, items, dayStr }) {
+  const sec = sectionMeta(sectionKey)
+
+  const summary = useMemo(() => {
+    let totalQty = 0
+    let totalCartonsExact = 0
+    let lowCount = 0
+    let outCount = 0
+
+    for (const p of items || []) {
+      const q = qtyOf(p)
+      const cSize = cartonSizeOf(p)
+      totalQty += q
+      if (cSize > 0) totalCartonsExact += q / cSize
+      if (q <= 0) outCount += 1
+      else if (isLow(p)) lowCount += 1
+    }
+
+    const totalCartonsDisplay =
+      totalCartonsExact > 0
+        ? Math.abs(totalCartonsExact - Math.round(totalCartonsExact)) < 0.001
+          ? fmtNum(Math.round(totalCartonsExact))
+          : fmtNum(Number(totalCartonsExact.toFixed(2)))
+        : '—'
+
+    return {
+      itemsCount: (items || []).length,
+      totalQty,
+      totalCartonsDisplay,
+      lowCount,
+      outCount,
+      availableCount: Math.max(0, (items || []).length - lowCount - outCount),
+    }
+  }, [items])
+
+  return (
+    <div
+      style={{
+        position: 'fixed',
+        left: '-99999px',
+        top: '0',
+        width: '960px',
+        pointerEvents: 'none',
+        opacity: 0,
+      }}
+      aria-hidden="true"
+    >
+      <div ref={sheetRef} dir="rtl" className="bg-white text-[#111111] p-4 space-y-3">
+        <div className="border-b-2 border-[#0f4c43] pb-2.5 flex items-start justify-between gap-3">
+          <div>
+            <h3 className="font-display font-extrabold text-[18px] text-[#0f4c43]">
+              كشف جرد قسم {sec.label}
+            </h3>
+            <p className="text-[11px] text-gray-500 mt-0.5">
+              تاريخ الجرد: {fmtDate(dayStr + 'T00:00:00')} ({dayStr})
+            </p>
+          </div>
+          <div className="text-left text-[11px] text-gray-600 num space-y-0.5">
+            <p>
+              عدد الأصناف: <strong className="text-[#0f4c43]">{fmtNum(summary.itemsCount)}</strong>
+            </p>
+            <p>
+              إجمالي العدد: <strong className="text-[#0f4c43]">{fmtNum(summary.totalQty)}</strong>
+            </p>
+            <p>
+              إجمالي الكراتين: <strong className="text-[#0f4c43]">{summary.totalCartonsDisplay}</strong>
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
+          <div className="rounded-lg border border-gray-200 py-1.5 px-2">
+            <span className="text-gray-500">متوفر: </span>
+            <strong className="num text-[#1f7a5c]">{fmtNum(summary.availableCount)}</strong>
+          </div>
+          <div className="rounded-lg border border-gray-200 py-1.5 px-2">
+            <span className="text-gray-500">منخفض: </span>
+            <strong className="num text-[#b4622a]">{fmtNum(summary.lowCount)}</strong>
+          </div>
+          <div className="rounded-lg border border-gray-200 py-1.5 px-2">
+            <span className="text-gray-500">منتهي: </span>
+            <strong className="num text-[#b42318]">{fmtNum(summary.outCount)}</strong>
+          </div>
+        </div>
+
+        <table
+          style={{
+            width: '100%',
+            borderCollapse: 'collapse',
+            fontSize: '11px',
+          }}
+        >
+          <thead style={{ display: 'table-header-group' }}>
+            <tr style={{ backgroundColor: '#0f4c43', color: '#ffffff' }}>
+              <th style={{ padding: '6px 5px', border: '1px solid #0f4c43', width: '32px', textAlign: 'center' }}>#</th>
+              <th style={{ padding: '6px 7px', border: '1px solid #0f4c43', textAlign: 'right' }}>الصنف</th>
+              <th style={{ padding: '6px 6px', border: '1px solid #0f4c43', textAlign: 'right' }}>الكود</th>
+              <th style={{ padding: '6px 6px', border: '1px solid #0f4c43', textAlign: 'right' }}>العدد والوحدة</th>
+              <th style={{ padding: '6px 6px', border: '1px solid #0f4c43', textAlign: 'right' }}>سعة الكرتون</th>
+              <th style={{ padding: '6px 6px', border: '1px solid #0f4c43', textAlign: 'right' }}>الكراتين</th>
+              <th style={{ padding: '6px 6px', border: '1px solid #0f4c43', textAlign: 'center' }}>الحالة</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(items || []).map((p, idx) => {
+              const q = qtyOf(p)
+              const st = statusOf(p)
+              const cSize = cartonSizeOf(p)
+              const cartonsText = formatCartonsEquivalent(q, cSize)
+              return (
+                <tr
+                  key={p.id || idx}
+                  style={{
+                    breakInside: 'avoid',
+                    pageBreakInside: 'avoid',
+                    backgroundColor: idx % 2 === 1 ? '#f9faf9' : '#ffffff',
+                  }}
+                >
+                  <td style={{ padding: '5px', border: '1px solid #e2e5e3', textAlign: 'center' }} className="num">
+                    {idx + 1}
+                  </td>
+                  <td style={{ padding: '5px 7px', border: '1px solid #e2e5e3', fontWeight: 700 }}>
+                    {p.name}
+                    {p.category ? (
+                      <span style={{ display: 'block', fontSize: '9.5px', fontWeight: 400, color: '#6b7280' }}>
+                        {p.category}
+                      </span>
+                    ) : null}
+                  </td>
+                  <td style={{ padding: '5px 6px', border: '1px solid #e2e5e3', color: '#4b5563' }} className="num">
+                    {p.barcode || p.sku || '—'}
+                  </td>
+                  <td style={{ padding: '5px 6px', border: '1px solid #e2e5e3', fontWeight: 700 }} className="num">
+                    {fmtNum(q)}{' '}
+                    <span style={{ fontWeight: 400, fontSize: '10px', color: '#6b7280' }}>{unitOf(p)}</span>
+                  </td>
+                  <td style={{ padding: '5px 6px', border: '1px solid #e2e5e3', color: '#374151' }} className="num">
+                    {cSize > 0 ? `${fmtNum(cSize)} ${unitOf(p)}` : '—'}
+                  </td>
+                  <td style={{ padding: '5px 6px', border: '1px solid #e2e5e3', fontWeight: 600, color: '#0f4c43' }} className="num">
+                    {cartonsText || '—'}
+                  </td>
+                  <td
+                    style={{
+                      padding: '5px 6px',
+                      border: '1px solid #e2e5e3',
+                      textAlign: 'center',
+                      fontWeight: 700,
+                      color: st.color,
+                    }}
+                  >
+                    {st.label}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function InventoryExportModal({ open, products, initialSection = 'all', onClose }) {
   const [scope, setScope] = useState('all')
+  const [sectionScope, setSectionScope] = useState(initialSection || 'all')
   const [includeCartons, setIncludeCartons] = useState(true)
   const [busy, setBusy] = useState('')
   const sheetRef = useRef(null)
 
+  useEffect(() => {
+    if (open) {
+      setSectionScope(initialSection || 'all')
+      setScope('all')
+    }
+  }, [open, initialSection])
+
   const list = useMemo(() => {
-    const sorted = [...(products || [])].sort((a, b) =>
+    const filteredBySection =
+      sectionScope === 'all'
+        ? [...(products || [])]
+        : (products || []).filter((p) => detectSection(p) === sectionScope)
+
+    const sorted = filteredBySection.sort((a, b) =>
       String(a?.name || '').localeCompare(String(b?.name || ''), 'ar'),
     )
     if (scope === 'shortage') {
       return sorted.filter((p) => qtyOf(p) <= 0 || isLow(p))
     }
     return sorted
-  }, [products, scope])
+  }, [products, sectionScope, scope])
 
   const summary = useMemo(() => {
     let totalPieces = 0
@@ -158,7 +346,11 @@ function InventoryExportModal({ open, products, onClose }) {
   if (!open) return null
 
   const dayStr = todayStr()
-  const scopeLabel = scope === 'shortage' ? 'الأصناف المنخفضة والمنتهية' : 'كامل المستودع'
+  const secInfo = sectionMeta(sectionScope)
+  const scopeLabel =
+    scope === 'shortage'
+      ? `${secInfo.label} — المنخفض والمنتهي`
+      : secInfo.label
 
   async function exportExcel() {
     if (!list.length) {
@@ -234,7 +426,7 @@ function InventoryExportModal({ open, products, onClose }) {
             ],
           },
         ],
-        `جرد-المستودع-${dayStr}.csv`,
+        `جرد-${secInfo.fileSlug}-${dayStr}.csv`,
       )
 
       if (res !== 'aborted') {
@@ -253,7 +445,7 @@ function InventoryExportModal({ open, products, onClose }) {
       return
     }
     setBusy('pdf')
-    const fileName = `جرد-المستودع-${dayStr}.pdf`
+    const fileName = `جرد-${secInfo.fileSlug}-${dayStr}.pdf`
     try {
       const pdfBlob = await createPdfBlobFromElement(sheetRef.current)
       const res = await saveBlobFile(pdfBlob, fileName, 'application/pdf')
@@ -297,6 +489,23 @@ function InventoryExportModal({ open, products, onClose }) {
           </button>
         </div>
 
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {SECTION_FILTERS.map((s) => (
+            <button
+              key={s.key}
+              type="button"
+              onClick={() => setSectionScope(s.key)}
+              className={`rounded-full px-3 py-1 text-xs font-semibold border transition ${
+                sectionScope === s.key
+                  ? 'bg-primary text-white border-transparent'
+                  : 'bg-white/80 text-primary/70 border-primary/15 hover:border-primary/30'
+              }`}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
           <div className="seg">
             <button
@@ -304,7 +513,7 @@ function InventoryExportModal({ open, products, onClose }) {
               onClick={() => setScope('all')}
               className={`seg-btn ${scope === 'all' ? 'seg-btn-on' : ''}`}
             >
-              كل الأصناف ({fmtNum((products || []).length)})
+              كل أصناف القسم
             </button>
             <button
               type="button"
@@ -331,15 +540,19 @@ function InventoryExportModal({ open, products, onClose }) {
             <div className="border-b-2 border-[#0f4c43] pb-2.5 flex items-start justify-between gap-3">
               <div>
                 <h3 className="font-display font-extrabold text-[17px] text-[#0f4c43]">
-                  كشف جرد المستودع — {scopeLabel}
+                  كشف جرد — {scopeLabel}
                 </h3>
                 <p className="text-[11px] text-gray-500 mt-0.5">
                   تاريخ الإصدار: {fmtDate(dayStr + 'T00:00:00')} ({dayStr})
                 </p>
               </div>
               <div className="text-left text-[11px] text-gray-600 num space-y-0.5">
-                <p>عدد الأصناف: <strong className="text-[#0f4c43]">{fmtNum(summary.itemsCount)}</strong></p>
-                <p>إجمالي الكميات: <strong className="text-[#0f4c43]">{fmtNum(summary.totalPieces)}</strong></p>
+                <p>
+                  عدد الأصناف: <strong className="text-[#0f4c43]">{fmtNum(summary.itemsCount)}</strong>
+                </p>
+                <p>
+                  إجمالي الكميات: <strong className="text-[#0f4c43]">{fmtNum(summary.totalPieces)}</strong>
+                </p>
               </div>
             </div>
 
@@ -640,6 +853,8 @@ export default function Products() {
   const [labelProduct, setLabelProduct] = useState(null)
   const [toDelete, setToDelete] = useState(null)
   const [deleting, setDeleting] = useState(false)
+  const [exportingSectionPdf, setExportingSectionPdf] = useState(false)
+  const sectionSheetRef = useRef(null)
 
   const sectionCounts = useMemo(() => {
     let pvc = 0
@@ -653,6 +868,14 @@ export default function Products() {
     }
     return { all: products.length, pvc, pumps, others }
   }, [products])
+
+  const sectionItemsForPdf = useMemo(() => {
+    const base =
+      section === 'all'
+        ? [...(products || [])]
+        : (products || []).filter((p) => detectSection(p) === section)
+    return base.sort((a, b) => String(a?.name || '').localeCompare(String(b?.name || ''), 'ar'))
+  }, [products, section])
 
   const counts = useMemo(() => {
     const low = products.filter((p) => qtyOf(p) > 0 && isLow(p)).length
@@ -720,6 +943,37 @@ export default function Products() {
       setDeleting(false)
     }
   }
+
+  async function handleQuickSectionPdf() {
+    if (exportingSectionPdf) return
+    if (!sectionItemsForPdf.length || !sectionSheetRef.current) {
+      toast('لا توجد أصناف في هذا القسم لتصديرها', 'error')
+      return
+    }
+
+    setExportingSectionPdf(true)
+    const dayStr = todayStr()
+    const secInfo = sectionMeta(section)
+    const fileName = `جرد-${secInfo.fileSlug}-${dayStr}.pdf`
+
+    try {
+      const pdfBlob = await createPdfBlobFromElement(sectionSheetRef.current)
+      const res = await saveBlobFile(pdfBlob, fileName, 'application/pdf')
+      if (res === 'shared') {
+        toast(`تم فتح خيارات مشاركة وحفظ جرد ${secInfo.label}`)
+      } else if (res !== 'aborted') {
+        toast(`تم تنزيل ملف PDF لجرد قسم ${secInfo.label}`)
+      }
+    } catch (e) {
+      if (e?.name !== 'AbortError') {
+        toast(e?.message || 'تعذّر إنشاء ملف PDF للقسم', 'error')
+      }
+    } finally {
+      setExportingSectionPdf(false)
+    }
+  }
+
+  const activeSectionMeta = sectionMeta(section)
 
   return (
     <div className="max-w-6xl mx-auto w-full px-4 md:px-8 py-4 md:py-6">
@@ -792,21 +1046,39 @@ export default function Products() {
         </div>
       </div>
 
-      <div className="mt-4 flex items-center gap-1.5 overflow-x-auto pb-1">
-        {SECTION_FILTERS.map((s) => (
-          <button
-            key={s.key}
-            type="button"
-            onClick={() => setSection(s.key)}
-            className={`shrink-0 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold border transition ${
-              section === s.key
-                ? 'bg-primary text-white border-transparent shadow-md shadow-primary/25'
-                : 'bg-white/85 text-primary/65 border-primary/12 hover:border-primary/25 hover:text-primary'
-            }`}
-          >
-            {s.label} <span className="num opacity-75">{fmtNum(sectionCounts[s.key])}</span>
-          </button>
-        ))}
+      <div className="mt-4 flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          {SECTION_FILTERS.map((s) => (
+            <button
+              key={s.key}
+              type="button"
+              onClick={() => setSection(s.key)}
+              className={`shrink-0 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold border transition ${
+                section === s.key
+                  ? 'bg-primary text-white border-transparent shadow-md shadow-primary/25'
+                  : 'bg-white/85 text-primary/65 border-primary/12 hover:border-primary/25 hover:text-primary'
+              }`}
+            >
+              {s.label} <span className="num opacity-75">{fmtNum(sectionCounts[s.key])}</span>
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleQuickSectionPdf}
+          disabled={exportingSectionPdf || sectionItemsForPdf.length === 0}
+          className="btn btn-primary text-xs py-1.5 px-3.5 shrink-0"
+        >
+          {exportingSectionPdf ? (
+            <Loader2 size={14} className="animate-spin" />
+          ) : (
+            <FileText size={14} />
+          )}
+          {exportingSectionPdf
+            ? 'جارٍ تنزيل PDF…'
+            : `تنزيل PDF ${activeSectionMeta.label} (${fmtNum(sectionItemsForPdf.length)})`}
+        </button>
       </div>
 
       <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -951,9 +1223,17 @@ export default function Products() {
         </div>
       )}
 
+      <SectionInventoryPdfSheet
+        sheetRef={sectionSheetRef}
+        sectionKey={section}
+        items={sectionItemsForPdf}
+        dayStr={todayStr()}
+      />
+
       <InventoryExportModal
         open={exportOpen}
         products={products}
+        initialSection={section}
         onClose={() => setExportOpen(false)}
       />
 
@@ -995,14 +1275,18 @@ export default function Products() {
         subtitle="امسح المنتج لتسجيل سحبه فوراً"
       />
 
-      <ImportModal open={importOpen} products={products} onClose={() => setImportOpen(false)} />
+      <ImportModal
+        open={importOpen}
+        products={products}
+        onClose={() => setImportOpen(false)}
+      />
 
       <Confirm
         open={Boolean(toDelete)}
         danger
         busy={deleting}
         title="حذف المنتج"
-        message={`سيُحذف «${toDelete?.name || ''}» من الرف. سجل الحركات السابقة يبقى كما هو.`}
+        message={`حذف «${toDelete?.name || ''}» من الرف. سجل الحركات السابقة يبقى كما هو.`}
         confirmLabel="حذف"
         onCancel={() => setToDelete(null)}
         onConfirm={confirmDelete}
