@@ -17,8 +17,8 @@ const ZXING_LOAD_TIMEOUT_MS = 60000
 const RESCAN_COOLDOWN_MS = 1200
 
 const DEFAULT_FORMATS = [
-  'qr_code', 'ean_13', 'ean_8', 'code_128', 'code_39',
-  'upc_a', 'upc_e', 'itf', 'codabar', 'data_matrix',
+  'code_128', 'code_39', 'ean_13', 'ean_8', 'upc_a',
+  'upc_e', 'qr_code', 'itf', 'codabar', 'data_matrix',
 ]
 
 const hasNativeDetector = () =>
@@ -69,9 +69,33 @@ function makeVideo(stream) {
   const video = document.createElement('video')
   video.srcObject = stream
   video.setAttribute('playsinline', '')
+  video.setAttribute('webkit-playsinline', '')
   video.setAttribute('autoplay', '')
   video.muted = true
+  video.playsInline = true
   return video
+}
+
+async function ensureVideoPlaying(video) {
+  try {
+    await video.play()
+  } catch (_) {}
+
+  if (video.readyState < 2 || !video.videoWidth) {
+    await new Promise((resolve) => {
+      const onReady = () => {
+        video.removeEventListener('loadedmetadata', onReady)
+        video.removeEventListener('canplay', onReady)
+        resolve()
+      }
+      video.addEventListener('loadedmetadata', onReady, { once: true })
+      video.addEventListener('canplay', onReady, { once: true })
+      setTimeout(resolve, 1500)
+    })
+    try {
+      await video.play()
+    } catch (_) {}
+  }
 }
 
 function makeEmitter() {
@@ -86,8 +110,47 @@ function makeEmitter() {
       const last = lastFired.get(normalized) || 0
       if (now - last < RESCAN_COOLDOWN_MS) return
       lastFired.set(normalized, now)
+      console.log('[barcode] detected:', normalized, 'format:', format || 'unknown')
       if (callback) callback({ value: normalized, format: format || 'unknown' })
     },
+  }
+}
+
+function buildZxingHints(zxing, formats) {
+  try {
+    const { DecodeHintType, BarcodeFormat } = zxing
+    if (!DecodeHintType) return undefined
+
+    const hints = new Map()
+    if (DecodeHintType.TRY_HARDER !== undefined) {
+      hints.set(DecodeHintType.TRY_HARDER, true)
+    }
+
+    if (BarcodeFormat && Array.isArray(formats) && formats.length) {
+      const mapFormat = {
+        code_128: BarcodeFormat.CODE_128,
+        code_39: BarcodeFormat.CODE_39,
+        ean_13: BarcodeFormat.EAN_13,
+        ean_8: BarcodeFormat.EAN_8,
+        upc_a: BarcodeFormat.UPC_A,
+        upc_e: BarcodeFormat.UPC_E,
+        qr_code: BarcodeFormat.QR_CODE,
+        itf: BarcodeFormat.ITF,
+        codabar: BarcodeFormat.CODABAR,
+        data_matrix: BarcodeFormat.DATA_MATRIX,
+      }
+      const possible = formats
+        .map((f) => mapFormat[String(f).toLowerCase()])
+        .filter((v) => v !== undefined)
+
+      if (possible.length && DecodeHintType.POSSIBLE_FORMATS !== undefined) {
+        hints.set(DecodeHintType.POSSIBLE_FORMATS, possible)
+      }
+    }
+
+    return hints.size ? hints : undefined
+  } catch (_) {
+    return undefined
   }
 }
 
@@ -101,7 +164,7 @@ export const barcode = {
       progress('Opening camera…')
       const stream = await openBarcodeCamera(camera)
       const video = makeVideo(stream)
-      await video.play()
+      await ensureVideoPlaying(video)
       console.log('[barcode] native BarcodeDetector, camera ' + video.videoWidth + 'x' + video.videoHeight)
 
       let detector
@@ -118,11 +181,12 @@ export const barcode = {
 
       function tick() {
         if (stopped) return
-        if (!busy && video.readyState >= 2) {
+        if (!busy && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
           busy = true
           detector.detect(video)
             .then((results) => {
-              for (const r of results) emitter.fire(r.rawValue, r.format)
+              if (stopped) return
+              for (const r of results || []) emitter.fire(r.rawValue, r.format)
             })
             .catch(() => {})
             .finally(() => { busy = false })
@@ -150,10 +214,17 @@ export const barcode = {
     progress('Opening camera…')
     const stream = await openBarcodeCamera(camera)
     const video = makeVideo(stream)
+    await ensureVideoPlaying(video)
 
-    const reader = new zxing.BrowserMultiFormatReader()
+    const hints = buildZxingHints(zxing, formats)
+    const reader = hints
+      ? new zxing.BrowserMultiFormatReader(hints)
+      : new zxing.BrowserMultiFormatReader()
+
     const emitter = makeEmitter()
     let stopped = false
+
+    console.log('[barcode] ZXing fallback, camera ' + video.videoWidth + 'x' + video.videoHeight)
 
     const controls = await reader.decodeFromStream(stream, video, (result) => {
       if (stopped || !result) return
@@ -161,7 +232,6 @@ export const barcode = {
       try { format = String(result.getBarcodeFormat()) } catch { /* best effort */ }
       emitter.fire(result.getText(), format)
     })
-    console.log('[barcode] ZXing fallback, camera ' + video.videoWidth + 'x' + video.videoHeight)
 
     return {
       video,
