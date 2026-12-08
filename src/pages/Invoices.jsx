@@ -17,6 +17,8 @@ import { createPdfBlobFromElement } from '../lib/pdfReport'
 import { toast } from '../components/Toast'
 import { fmtDate, fmtNum, num, qtyOf, todayStr as utilTodayStr, unitOf } from '../utils'
 
+const BANNER_SRC = '/clean-water-banner.jpg'
+
 function nextInvoiceTitle(existing = []) {
   const nums = existing
     .map((d) => {
@@ -37,6 +39,7 @@ function todayStr() {
 function InvoicePreviewModal({ invoice, onClose, onEditInvoice, onApproveDeduct, approving }) {
   const printRef = useRef(null)
   const [busy, setBusy] = useState(false)
+  const [bannerOk, setBannerOk] = useState(true)
 
   if (!invoice) return null
 
@@ -113,6 +116,17 @@ function InvoicePreviewModal({ invoice, onClose, onEditInvoice, onApproveDeduct,
         </div>
 
         <div ref={printRef} className="bg-white rounded-2xl p-4 space-y-4 border border-primary/10">
+          {bannerOk ? (
+            <div className="w-full overflow-hidden rounded-xl border border-primary/10">
+              <img
+                src={BANNER_SRC}
+                alt="Clean Water"
+                className="w-full h-14 object-cover block"
+                onError={() => setBannerOk(false)}
+              />
+            </div>
+          ) : null}
+
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-primary/10 pb-3">
             <div>
               <p className="font-display font-extrabold text-[18px] text-primary">
@@ -462,7 +476,7 @@ export default function Invoices() {
       for (const pid of allProductIds) {
         const prevQty = wasDeducted ? (prevMap.get(pid) || 0) : 0
         const nextQty = deductStock ? (nextMap.get(pid) || 0) : 0
-        const diff = nextQty - prevQty // موجب = خصم إضافي من المخزون، سالب = إرجاع للمخزون
+        const diff = nextQty - prevQty
         if (diff === 0) continue
 
         const freshProd = await db.get('products', pid)
@@ -561,13 +575,11 @@ export default function Invoices() {
       <div className="hero-panel px-4 py-4 md:px-5 md:py-5 rise">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-[11px] text-white/55">فواتير الزبائن والطلبات الكبيرة</p>
+            <p className="text-[11px] text-white/55">فواتير الزبائن والمبيعات</p>
             <p className="font-display text-[19px] md:text-[22px] font-extrabold text-white leading-tight mt-1">
-              إدخال الفواتير وتصدير PDF
+              إصدار وطباعة الفواتير
             </p>
-            <p className="text-[11.5px] text-white/60 mt-1">
-              اكتب فاتورة متعددة الأصناف دفعة واحدة، راجعها، ونزّلها ملف PDF جاهز
-            </p>
+            <p className="text-[11.5px] text-white/60 mt-1">إدارة فواتير الزبائن، خصم المخزون، وتصدير PDF</p>
           </div>
           <button
             type="button"
@@ -582,13 +594,13 @@ export default function Invoices() {
         <div className="mt-3.5 grid grid-cols-2 gap-1.5">
           <div className="hero-pill px-2.5 py-2">
             <p className="text-[10px] text-white/55 truncate">عدد الفواتير</p>
-            <p className="num font-display text-[16px] md:text-[18px] font-bold leading-tight mt-0.5 text-[#D4BEEB]">
+            <p className="num font-display text-[16px] md:text-[18px] font-bold leading-tight mt-0.5 text-[#8FE3C4]">
               {fmtNum(stats.count)}
             </p>
           </div>
           <div className="hero-pill px-2.5 py-2">
-            <p className="text-[10px] text-white/55 truncate">إجمالي القطع المفوترة</p>
-            <p className="num font-display text-[16px] md:text-[18px] font-bold leading-tight mt-0.5 text-[#8FE3C4]">
+            <p className="text-[10px] text-white/55 truncate">إجمالي القطع المصروفة</p>
+            <p className="num font-display text-[16px] md:text-[18px] font-bold leading-tight mt-0.5 text-[#A9D6EC]">
               {fmtNum(stats.totalPieces)}
             </p>
           </div>
@@ -596,13 +608,13 @@ export default function Invoices() {
       </div>
 
       <div className="relative">
-        <Search size={15} className="text-primary/40 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <Search size={16} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-primary/40 pointer-events-none" />
         <input
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="ابحث باسم الفاتورة، الزبون، أو اسم الصنف..."
-          className="field pr-9 text-xs"
+          placeholder="ابحث برقم الفاتورة، اسم الزبون، ملاحظة، أو صنف…"
+          className="input w-full pr-10 text-sm"
         />
       </div>
 
@@ -613,9 +625,9 @@ export default function Invoices() {
           <div className="mx-auto w-12 h-12 rounded-2xl bg-primary/8 grid place-items-center text-primary/50">
             <FileText size={22} />
           </div>
-          <h3 className="mt-3 font-display font-bold text-primary">لا توجد فواتير بعد</h3>
+          <h3 className="mt-3 font-display font-bold text-primary">لا توجد فواتير مطابقة</h3>
           <p className="mt-1 text-[13px] text-primary/55 leading-relaxed">
-            أنشئ فاتورة كبيرة للزبون بإضافة عدة أصناف بكمياتها، ثم افتحها ونزّلها كملف PDF بضغطة واحدة.
+            أنشئ فاتورة جديدة لأصناف متعددة، ومعاينتها أو تنزيلها بصيغة PDF مع شعار Clean Water.
           </p>
           <button type="button" className="btn btn-primary mt-4" onClick={openNewInvoice}>
             <Plus size={15} /> إنشاء فاتورة جديدة
@@ -623,54 +635,65 @@ export default function Invoices() {
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
-          {filteredInvoices.map((inv, idx) => {
-            const items = inv.items || []
+          {filteredInvoices.map((inv) => {
+            const items = Array.isArray(inv.items) ? inv.items : []
             const totalQty = items.reduce((s, it) => s + num(it.qty), 0)
-            const titleText = String(inv.invoiceTitle || '').trim() || 'فاتورة زبون'
+            const isDeducted = Boolean(inv.deductedStock)
+
             return (
-              <div key={inv.id || idx} className="card p-3.5 space-y-2.5">
+              <div key={inv.id} className="card p-3.5 space-y-2.5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="rounded-lg bg-[#1f7a5c]/12 text-[#1f7a5c] px-2 py-0.5 text-[11px] font-bold">
-                        {titleText}
+                      <span className="num rounded-lg bg-primary/10 text-primary px-2 py-0.5 text-[11px] font-bold">
+                        {inv.invoiceTitle || 'فاتورة زبون'}
                       </span>
-                      {inv.deductedStock ? (
-                        <span className="rounded-full px-2 py-0.5 text-[10.5px] font-bold bg-primary/8 text-primary/70">
+                      {isDeducted ? (
+                        <span className="rounded-full px-2 py-0.5 text-[10.5px] font-bold bg-[#1f7a5c]/12 text-[#1f7a5c]">
                           مخصوم من المخزون
                         </span>
-                      ) : null}
+                      ) : (
+                        <span className="rounded-full px-2 py-0.5 text-[10.5px] font-bold bg-[#b4622a]/12 text-[#b4622a]">
+                          بانتظار الاعتماد
+                        </span>
+                      )}
                     </div>
-                    <p className="mt-1.5 font-display font-bold text-primary text-[15px] truncate">
+                    <p className="mt-1.5 font-display font-bold text-primary text-[14.5px] truncate">
                       {inv.customerName || 'زبون'}
                     </p>
-                    <p className="text-[11.5px] text-primary/45 num mt-0.5">
-                      {inv.date ? fmtDate(`${inv.date}T00:00:00`) : '—'} · {items.length} صنف · {fmtNum(totalQty)} قطعة
+                    <p className="text-[11.5px] text-primary/45 num">
+                      {inv.date ? fmtDate(`${inv.date}T00:00:00`) : '—'} · {items.length} صنف
                     </p>
                   </div>
                   <div className="text-left shrink-0">
                     <p className="text-[10.5px] text-primary/40">الكمية</p>
-                    <p className="num font-display font-extrabold text-[17px] text-primary leading-tight">
+                    <p className="num font-display font-extrabold text-[17px] leading-tight text-primary">
                       {fmtNum(totalQty)}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex gap-2">
+                {inv.note ? (
+                  <p className="text-xs text-primary/60 truncate bg-primary/[0.03] rounded-lg px-2.5 py-1.5">
+                    {inv.note}
+                  </p>
+                ) : null}
+
+                <div className="flex items-center gap-2 pt-0.5">
                   <button
                     type="button"
-                    className="btn btn-ghost flex-1 !min-h-0 !py-2 !text-[12.5px]"
                     onClick={() => setSelectedInvoiceId(inv.id)}
+                    className="btn btn-ghost flex-1 !min-h-0 !py-2 !text-[12.5px]"
                   >
-                    <Eye size={14} /> معاينة وتنزيل PDF
+                    <Eye size={14} /> معاينة و PDF
                   </button>
                   <button
                     type="button"
-                    className="btn btn-ghost !min-h-0 !py-2 !px-3 !text-[12.5px]"
                     onClick={() => openEditInvoice(inv)}
-                    aria-label="تعديل الفاتورة"
+                    className="btn btn-ghost !min-h-0 !py-2 !px-3 !text-[12.5px]"
+                    title="تعديل الفاتورة"
                   >
-                    <Pencil size={14} /> تعديل
+                    <Pencil size={14} />
                   </button>
                 </div>
               </div>
@@ -682,163 +705,158 @@ export default function Invoices() {
       {createOpen ? (
         <div
           className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs grid place-items-center p-3 md:p-5 overflow-y-auto"
-          onClick={() => !saving && setCreateOpen(false)}
+          onClick={() => { setCreateOpen(false); setEditingInvoice(null) }}
         >
           <form
             onSubmit={handleSaveInvoice}
-            className="card w-full max-w-2xl p-4 md:p-5 text-primary rise my-auto space-y-4 max-h-[90vh] overflow-y-auto"
+            className="card w-full max-w-2xl p-4 md:p-5 text-primary rise my-auto space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-primary/10">
               <h2 className="font-display font-extrabold text-[17px]">
-                {editingInvoice ? `تعديل ${invoiceTitle || 'فاتورة'}` : 'فاتورة زبون جديدة'}
+                {editingInvoice ? 'تعديل فاتورة' : 'إنشاء فاتورة جديدة'}
               </h2>
               <button
                 type="button"
                 aria-label="إغلاق"
-                disabled={saving}
-                onClick={() => setCreateOpen(false)}
+                onClick={() => { setCreateOpen(false); setEditingInvoice(null) }}
                 className="w-8 h-8 rounded-lg grid place-items-center text-primary/60 hover:bg-primary/8"
               >
                 <X size={17} />
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="label">اسم الفاتورة</label>
+                <label className="block text-xs font-bold text-primary/70 mb-1">عنوان / رقم الفاتورة</label>
                 <input
                   type="text"
                   value={invoiceTitle}
                   onChange={(e) => setInvoiceTitle(e.target.value)}
-                  className="field text-xs"
+                  className="input w-full text-sm"
                   placeholder="فاتورة 001"
                 />
               </div>
               <div>
-                <label className="label">اسم الزبون / الجهة</label>
+                <label className="block text-xs font-bold text-primary/70 mb-1">اسم الزبون / الجهة *</label>
                 <input
                   type="text"
+                  required
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  className="field text-xs"
-                  placeholder="مثال: محطة فلترة / زبون"
-                  required
+                  className="input w-full text-sm"
+                  placeholder="أدخل اسم الزبون"
                 />
               </div>
               <div>
-                <label className="label">التاريخ</label>
+                <label className="block text-xs font-bold text-primary/70 mb-1">التاريخ</label>
                 <input
                   type="date"
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
-                  className="field text-xs num"
+                  className="input w-full text-sm num"
                 />
               </div>
             </div>
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <label className="label !mb-0">أصناف الفاتورة ({draftItems.length})</label>
+                <span className="text-xs font-bold text-primary/75">أصناف الفاتورة</span>
                 <button
                   type="button"
                   onClick={addRow}
                   className="btn btn-ghost !min-h-0 !py-1.5 !px-2.5 text-xs"
                 >
-                  <Plus size={14} /> إضافة صنف
+                  <Plus size={13} /> إضافة صنف
                 </button>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-2 max-h-60 overflow-y-auto pe-0.5">
                 {draftItems.map((row, idx) => {
-                  const selectedProd = productMap.get(row.productId)
-                  const currentStock = selectedProd ? qtyOf(selectedProd) : 0
-                  const rowQty = num(row.qty)
-                  const rowExceeds = deductStock && selectedProd && rowQty > 0 && rowQty > currentStock
+                  const prod = productMap.get(row.productId)
+                  const avail = prod ? qtyOf(prod) : 0
                   return (
-                    <div
-                      key={idx}
-                      className="rounded-xl border border-primary/10 bg-primary/[0.025] p-2.5 space-y-1.5"
-                    >
-                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                        <select
-                          value={row.productId}
-                          onChange={(e) => updateRow(idx, 'productId', e.target.value)}
-                          className="field text-xs flex-1"
-                        >
-                          <option value="">اختر الصنف...</option>
-                          {(products || []).map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} (الرصيد: {fmtNum(qtyOf(p))} {unitOf(p)})
-                            </option>
-                          ))}
-                        </select>
-                        <input
-                          type="number"
-                          min="0.01"
-                          step="any"
-                          value={row.qty}
-                          onChange={(e) => updateRow(idx, 'qty', e.target.value)}
-                          placeholder="الكمية"
-                          className="field text-xs num sm:w-28"
-                        />
+                    <div key={idx} className="flex items-center gap-2">
+                      <select
+                        value={row.productId}
+                        onChange={(e) => updateRow(idx, 'productId', e.target.value)}
+                        className="input flex-1 text-sm"
+                      >
+                        <option value="">اختر الصنف…</option>
+                        {(products || []).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} (متاح: {fmtNum(qtyOf(p))})
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={row.qty}
+                        onChange={(e) => updateRow(idx, 'qty', e.target.value)}
+                        placeholder="الكمية"
+                        className="input w-28 text-sm num"
+                      />
+                      {draftItems.length > 1 ? (
                         <button
                           type="button"
                           onClick={() => removeRow(idx)}
-                          disabled={draftItems.length <= 1}
-                          aria-label="حذف الصنف"
-                          className="btn btn-ghost !min-h-0 !py-2 !px-2.5 text-xs text-[#b3261e] disabled:opacity-40"
+                          aria-label="حذف السطر"
+                          className="w-9 h-9 rounded-xl grid place-items-center text-red-600 hover:bg-red-50 shrink-0"
                         >
                           <Trash2 size={15} />
                         </button>
-                      </div>
-                      {rowExceeds ? (
-                        <p className="text-[11.5px] font-semibold text-[#b3261e]">
-                          المتاح: {fmtNum(currentStock)} {unitOf(selectedProd)} — الكمية المطلوبة ({fmtNum(rowQty)}) أكبر من الرصيد
-                        </p>
                       ) : null}
                     </div>
                   )
                 })}
               </div>
+              {draftItems.some((r) => productMap.get(r.productId)) ? (
+                <p className="text-[11px] text-primary/50">
+                  تأكد من توفر الكميات المطلوبة في المخزون عند تفعيل الخصم.
+                </p>
+              ) : null}
             </div>
 
             <div>
-              <label className="label">ملاحظة (اختياري)</label>
+              <label className="block text-xs font-bold text-primary/70 mb-1">ملاحظات</label>
               <input
                 type="text"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                className="field text-xs"
-                placeholder="مثال: تسليم موقع / دفعة أولى"
+                className="input w-full text-sm"
+                placeholder="ملاحظة إضافية (اختياري)"
               />
             </div>
 
-            <label className="flex items-center gap-2.5 rounded-xl border border-primary/10 px-3 py-2.5 bg-primary/[0.02] cursor-pointer text-xs font-semibold text-primary">
+            <label className="flex items-center gap-2 text-xs font-bold text-primary/80 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={deductStock}
                 onChange={(e) => setDeductStock(e.target.checked)}
-                className="w-4 h-4 accent-[#0a453a]"
+                className="rounded border-primary/30"
               />
-              <span>خصم الكميات تلقائياً من رصيد المخزون وتسجيل حركة صادر</span>
+              <span>خصم الكميات مباشرة من رصيد المخزون وتسجيل حركة صادر</span>
             </label>
+
+            {hasStockConflict ? (
+              <p className="text-xs text-[#b4622a] font-semibold bg-[#b4622a]/10 rounded-xl px-3 py-2">
+                تنبيه: إحدى الكميات المطلوبة قد تتجاوز الرصيد المتاح حالياً في المخزون.
+              </p>
+            ) : null}
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-primary/10">
               <button
                 type="button"
-                disabled={saving}
-                onClick={() => setCreateOpen(false)}
+                onClick={() => { setCreateOpen(false); setEditingInvoice(null) }}
                 className="btn btn-ghost text-xs"
+                disabled={saving}
               >
                 إلغاء
               </button>
-              <button
-                type="submit"
-                disabled={saving || hasStockConflict}
-                className="btn btn-primary text-xs"
-              >
-                {saving ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
+              <button type="submit" className="btn btn-primary text-xs" disabled={saving}>
+                {saving ? <Loader2 size={15} className="animate-spin" /> : null}
                 <span>{saving ? 'جارٍ الحفظ…' : 'حفظ الفاتورة'}</span>
               </button>
             </div>
