@@ -52,7 +52,7 @@ export function openCamera(camera = 'front') {
 
 /**
  * Open the device camera tuned for barcode scanning:
- * higher resolution fallback chain + continuous autofocus + gentle zoom if supported.
+ * higher resolution fallback chain + continuous autofocus if supported.
  * @param {'front'|'back'} camera - Which camera to use
  * @returns {Promise<MediaStream>}
  */
@@ -84,13 +84,6 @@ export async function openBarcodeCamera(camera = 'back') {
 
     if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
       advanced.push({ focusMode: 'continuous' })
-    }
-
-    if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
-      const targetZoom = Math.min(caps.zoom.max, Math.max(caps.zoom.min, 1.35))
-      if (targetZoom > caps.zoom.min) {
-        advanced.push({ zoom: targetZoom })
-      }
     }
 
     if (advanced.length) {
