@@ -1,6 +1,8 @@
 import { jsPDF } from 'jspdf'
 import html2canvas from 'html2canvas'
 
+const BANNER_URL = '/clean-water-banner.jpg'
+
 function waitFrames(count = 2) {
   return new Promise((resolve) => {
     let i = 0
@@ -11,6 +13,52 @@ function waitFrames(count = 2) {
     }
     requestAnimationFrame(step)
   })
+}
+
+async function loadBannerDataUrl(url = BANNER_URL) {
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas')
+        canvas.width = img.naturalWidth || img.width
+        canvas.height = img.naturalHeight || img.height
+        const ctx = canvas.getContext('2d')
+        if (!ctx || !canvas.width || !canvas.height) return resolve(null)
+        ctx.drawImage(img, 0, 0)
+        resolve({
+          dataUrl: canvas.toDataURL('image/jpeg', 0.9),
+          naturalWidth: canvas.width,
+          naturalHeight: canvas.height,
+        })
+      } catch (_) {
+        resolve(null)
+      }
+    }
+    img.onerror = () => resolve(null)
+    img.src = url
+  })
+}
+
+function drawPageHeaderBanner(pdf, bannerInfo, marginX, topY, usableWidth) {
+  if (!bannerInfo?.dataUrl || !bannerInfo.naturalWidth || !bannerInfo.naturalHeight) {
+    return 0
+  }
+  const ratio = bannerInfo.naturalHeight / bannerInfo.naturalWidth
+  // ارتفاع منخفض وعريض لعدم استهلاك مساحة الجدول
+  const bannerHeightMm = Math.min(22, Math.max(13, usableWidth * ratio))
+  pdf.addImage(
+    bannerInfo.dataUrl,
+    'JPEG',
+    marginX,
+    topY,
+    usableWidth,
+    bannerHeightMm,
+    undefined,
+    'FAST'
+  )
+  return bannerHeightMm + 3
 }
 
 export async function createPdfBlobFromElement(element) {
@@ -25,6 +73,8 @@ export async function createPdfBlobFromElement(element) {
   }
   await waitFrames(2)
 
+  const bannerInfo = await loadBannerDataUrl(BANNER_URL)
+
   const pdf = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -37,7 +87,10 @@ export async function createPdfBlobFromElement(element) {
   const marginX = 8
   const marginY = 10
   const usableWidth = pageWidth - marginX * 2
-  const maxPageHeightMm = pageHeight - marginY * 2
+
+  const headerOffsetMm = drawPageHeaderBanner(pdf, bannerInfo, marginX, marginY, usableWidth)
+  const contentStartYmm = marginY + headerOffsetMm
+  const maxPageHeightMm = pageHeight - contentStartYmm - marginY
 
   const wrapper = document.createElement('div')
   wrapper.style.position = 'fixed'
@@ -108,8 +161,15 @@ export async function createPdfBlobFromElement(element) {
     const isGrid = clone.style.display === 'grid' || element.style.display === 'grid'
     const targets = !isGrid && blocks.length > 0 ? blocks : [clone]
     const primaryScale = blocks.length > 24 ? 2 : 3
-    let currentYmm = marginY
+    let currentYmm = contentStartYmm
     let isFirstPage = true
+
+    function startNewPage() {
+      pdf.addPage()
+      const nextOffset = drawPageHeaderBanner(pdf, bannerInfo, marginX, marginY, usableWidth)
+      currentYmm = marginY + nextOffset
+      isFirstPage = false
+    }
 
     for (const block of targets) {
       let canvas = null
@@ -149,9 +209,8 @@ export async function createPdfBlobFromElement(element) {
       const imgData = canvas.toDataURL('image/png')
 
       if (blockHeightMm > maxPageHeightMm) {
-        if (!isFirstPage && currentYmm > marginY) {
-          pdf.addPage()
-          currentYmm = marginY
+        if (!isFirstPage && currentYmm > contentStartYmm) {
+          startNewPage()
         }
 
         let remainingMm = blockHeightMm
@@ -198,8 +257,7 @@ export async function createPdfBlobFromElement(element) {
           remainingMm -= actualSliceMm
 
           if (remainingMm > 0) {
-            pdf.addPage()
-            currentYmm = marginY
+            startNewPage()
           } else {
             currentYmm += actualSliceMm + 3
           }
@@ -209,8 +267,7 @@ export async function createPdfBlobFromElement(element) {
       }
 
       if (!isFirstPage && currentYmm + blockHeightMm > pageHeight - marginY) {
-        pdf.addPage()
-        currentYmm = marginY
+        startNewPage()
       }
 
       pdf.addImage(imgData, 'PNG', marginX, currentYmm, usableWidth, blockHeightMm)
