@@ -7,6 +7,8 @@ import { createPdfBlobFromElement } from '../lib/pdfReport'
 import { toast } from './Toast'
 import { fmtDate, fmtNum, num } from '../utils'
 
+const BANNER_SRC = '/clean-water-banner.jpg'
+
 const STATUS = {
   open: { label: 'قيد التركيب', color: '#6b4b8a', bg: 'rgba(107,75,138,0.12)' },
   partial: { label: 'مرتجع جزئياً', color: '#b4622a', bg: 'rgba(180,98,42,0.13)' },
@@ -17,6 +19,7 @@ export default function MaintenanceDocModal({ open, onClose, doc, onReturn, onAd
   const [busy, setBusy] = useState(false)
   const [closeOpen, setCloseOpen] = useState(false)
   const [reopening, setReopening] = useState(false)
+  const [bannerOk, setBannerOk] = useState(true)
   const printRef = useRef(null)
 
   if (!open || !doc) return null
@@ -144,6 +147,17 @@ export default function MaintenanceDocModal({ open, onClose, doc, onReturn, onAd
         }
       >
         <div ref={printRef} className="space-y-3 bg-white p-1">
+          {bannerOk ? (
+            <div className="w-full overflow-hidden rounded-xl border border-primary/10">
+              <img
+                src={BANNER_SRC}
+                alt="Clean Water"
+                className="w-full h-14 object-cover block"
+                onError={() => setBannerOk(false)}
+              />
+            </div>
+          ) : null}
+
           <div className="border-b border-primary/10 pb-2">
             <p className="font-display font-extrabold text-[16px] text-primary">
               فاتورة {doc.docNo || ''} — {doc.party || 'قسم الصيانة'}
