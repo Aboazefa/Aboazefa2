@@ -58,13 +58,24 @@ export default function BarcodeScanner({
         const videoEl = det.video
         videoEl.style.width = '100%'
         videoEl.style.height = '100%'
-        videoEl.style.objectFit = 'cover'
+        videoEl.style.objectFit = 'contain'
+        videoEl.style.backgroundColor = '#000000'
         videoEl.style.display = 'block'
+        videoEl.setAttribute('playsinline', '')
+        videoEl.setAttribute('autoplay', '')
+        videoEl.muted = true
 
         if (containerRef.current) {
           const wrapper = containerRef.current.querySelector('[data-barcode-video]')
-          if (wrapper) { wrapper.innerHTML = ''; wrapper.appendChild(videoEl) }
+          if (wrapper) {
+            wrapper.innerHTML = ''
+            wrapper.appendChild(videoEl)
+          }
         }
+
+        try {
+          await videoEl.play()
+        } catch (_) {}
 
         setStatus('ready')
 
@@ -108,8 +119,8 @@ export default function BarcodeScanner({
           display: 'flex', alignItems: 'center', justifyContent: 'center',
         }}>
           <div style={{
-            width: '70%', height: '45%',
-            border: flash ? '3px solid rgba(34,197,94,0.95)' : '2px solid rgba(255,255,255,0.7)',
+            width: '84%', height: '48%',
+            border: flash ? '3px solid rgba(34,197,94,0.95)' : '2px solid rgba(255,255,255,0.75)',
             borderRadius: '12px',
             boxShadow: '0 0 0 9999px rgba(0,0,0,0.25)',
             transition: 'border-color 120ms ease',
