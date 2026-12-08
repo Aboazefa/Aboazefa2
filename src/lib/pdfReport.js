@@ -28,13 +28,72 @@ function imageElementToDataUrl(imgEl) {
 
     ctx.drawImage(imgEl, 0, 0, w, h)
     return {
-      dataUrl: canvas.toDataURL('image/jpeg', 0.9),
+      dataUrl: canvas.toDataURL('image/jpeg', 0.92),
       naturalWidth: w,
       naturalHeight: h,
     }
   } catch (_) {
     return null
   }
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onloadend = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(new Error('تعذّر قراءة الصورة'))
+    reader.readAsDataURL(blob)
+  })
+}
+
+function getImageDimensionsFromDataUrl(dataUrl) {
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => {
+      resolve({
+        dataUrl,
+        naturalWidth: img.naturalWidth || img.width || 1200,
+        naturalHeight: img.naturalHeight || img.height || 180,
+      })
+    }
+    img.onerror = () => resolve(null)
+    img.src = dataUrl
+  })
+}
+
+async function resolveBannerInfo(rootElement) {
+  const candidates = [
+    rootElement?.querySelector('img[src*="clean-water-banner"]'),
+    document.querySelector('img[src*="clean-water-banner"]'),
+  ].filter(Boolean)
+
+  for (const imgEl of candidates) {
+    const captured = imageElementToDataUrl(imgEl)
+    if (captured) return captured
+  }
+
+  const paths = [
+    './clean-water-banner.jpg',
+    'clean-water-banner.jpg',
+    '/clean-water-banner.jpg',
+  ]
+
+  for (const path of paths) {
+    try {
+      const res = await fetch(path)
+      if (!res.ok) continue
+      const blob = await res.blob()
+      if (!blob || !blob.type.startsWith('image/')) continue
+      const dataUrl = await blobToDataUrl(blob)
+      if (!dataUrl.startsWith('data:image/')) continue
+      const info = await getImageDimensionsFromDataUrl(dataUrl)
+      if (info) return info
+    } catch (_) {
+      // جرّب المسار التالي
+    }
+  }
+
+  return createFallbackBannerDataUrl()
 }
 
 function createFallbackBannerDataUrl() {
@@ -121,12 +180,7 @@ export async function createPdfBlobFromElement(element) {
   await waitForImages(element)
   await waitFrames(2)
 
-  // نحاول أولاً التقاط صورة الشعار مباشرة من العنصر الظاهر في الصفحة أو المعاينة
-  const domBannerImg =
-    element.querySelector('img[src*="clean-water-banner"]') ||
-    document.querySelector('img[src*="clean-water-banner"]')
-
-  const bannerInfo = imageElementToDataUrl(domBannerImg) || createFallbackBannerDataUrl()
+  const bannerInfo = await resolveBannerInfo(element)
 
   const pdf = new jsPDF({
     orientation: 'portrait',
@@ -171,7 +225,6 @@ export async function createPdfBlobFromElement(element) {
 
   clone.querySelectorAll('button, [data-no-pdf="true"]').forEach((el) => el.remove())
 
-  // إزالة البنر المكرر داخل المعاينة حتى لا يتكرر مع ترويسة PDF
   clone.querySelectorAll('img').forEach((img) => {
     const src = String(img.getAttribute('src') || '')
     if (src.includes('clean-water-banner')) {
