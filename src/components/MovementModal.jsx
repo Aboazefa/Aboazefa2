@@ -1,12 +1,25 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Search, ArrowDownLeft, ArrowUpRight, ClipboardCheck, ScanLine, RotateCcw } from 'lucide-react'
+import { Search, ArrowDownLeft, ArrowUpRight, ClipboardCheck, ScanLine, RotateCcw, AlertTriangle } from 'lucide-react'
 import Modal from './Modal'
 import ScanModal from './ScanModal'
 import { db } from '../lib/db'
 import { toast } from './Toast'
-import { MOVE_TYPES, QUICK_TYPES, dirOf, findByCode, fmtNum, parseNum, qtyOf, todayStr, unitOf } from '../utils'
+import { MOVE_TYPES, QUICK_TYPES, dirOf, findByCode, fmtNum, num, parseNum, qtyOf, todayStr, unitOf } from '../utils'
 
 const TYPE_ICON = { in: ArrowDownLeft, out: ArrowUpRight, count: ClipboardCheck, return: RotateCcw, issue: ArrowUpRight }
+
+function minThresholdOf(product) {
+  if (!product || typeof product !== 'object') return 0
+  const raw =
+    product.minQty ??
+    product.minStock ??
+    product.alertQty ??
+    product.threshold ??
+    product.min ??
+    0
+  const val = num(raw)
+  return Number.isFinite(val) && val > 0 ? val : 0
+}
 
 export default function MovementModal({ open, onClose, products = [], presetType = 'in', presetProduct = null }) {
   const [type, setType] = useState(presetType)
@@ -55,8 +68,17 @@ export default function MovementModal({ open, onClose, products = [], presetType
   const before = qtyOf(selected)
   const amount = parseNum(qty)
   const dir = dirOf(type)
+  const hasAmount = Boolean(selected) && qty.trim() !== '' && Number.isFinite(amount)
   const after = dir === 0 ? amount : before + dir * amount
-  const exceedsStock = Boolean(selected) && qty.trim() !== '' && type !== 'count' && after < 0
+  const exceedsStock = hasAmount && type !== 'count' && after < 0
+  const minThreshold = minThresholdOf(selected)
+  const isOutgoing = type === 'out' || type === 'issue' || dir < 0
+  const lowStockWarning =
+    hasAmount &&
+    !exceedsStock &&
+    isOutgoing &&
+    minThreshold > 0 &&
+    after <= minThreshold
 
   async function save() {
     setError('')
@@ -164,6 +186,9 @@ export default function MovementModal({ open, onClose, products = [], presetType
                 <p className="font-semibold text-sm text-primary truncate">{selected.name}</p>
                 <p className="text-[11.5px] text-primary/50">
                   الرصيد الحالي: <span className="num font-semibold">{fmtNum(before)}</span> {unitOf(selected)}
+                  {minThreshold > 0 ? (
+                    <> · حد التنبيه: <span className="num font-semibold">{fmtNum(minThreshold)}</span> {unitOf(selected)}</>
+                  ) : null}
                   {selected.barcode ? ` · ${selected.barcode}` : selected.sku ? ` · ${selected.sku}` : ''}
                 </p>
               </div>
@@ -268,11 +293,26 @@ export default function MovementModal({ open, onClose, products = [], presetType
                 <ActiveIcon size={15} />
                 الرصيد بعد الحركة
               </div>
-              <div className="num font-display font-extrabold text-lg" style={{ color: after < 0 ? '#b3261e' : '#0f4c43' }}>
+              <div
+                className="num font-display font-extrabold text-lg"
+                style={{ color: after < 0 ? '#b3261e' : lowStockWarning ? '#b4622a' : '#0f4c43' }}
+              >
                 {fmtNum(after)} <span className="text-[11px] font-medium text-primary/45">{unitOf(selected)}</span>
               </div>
             </div>
           )}
+
+          {lowStockWarning ? (
+            <div className="rounded-2xl border border-[#b4622a]/30 bg-[#b4622a]/10 px-3.5 py-2.5 text-[#8f491a] flex items-start gap-2.5">
+              <AlertTriangle size={17} className="shrink-0 mt-0.5 text-[#b4622a]" />
+              <div className="text-xs leading-relaxed">
+                <p className="font-bold">تنبيه انخفاض الرصيد</p>
+                <p className="mt-0.5 num">
+                  الرصيد المتبقي بعد السحب سيكون <strong>{fmtNum(after)}</strong> {unitOf(selected)}، وهو أقل من أو يساوي حد التنبيه (<strong>{fmtNum(minThreshold)}</strong> {unitOf(selected)}).
+                </p>
+              </div>
+            </div>
+          ) : null}
 
           <div>
             <label className="label">ملاحظة (اختياري)</label>
