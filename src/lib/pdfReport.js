@@ -1,7 +1,11 @@
 import { jsPDF } from 'jspdf'
 import html2canvas from 'html2canvas'
 
-const BANNER_URL = '/clean-water-banner.jpg'
+const BANNER_PATHS = [
+  '/clean-water-banner.jpg',
+  'clean-water-banner.jpg',
+  './clean-water-banner.jpg',
+]
 
 function waitFrames(count = 2) {
   return new Promise((resolve) => {
@@ -15,30 +19,66 @@ function waitFrames(count = 2) {
   })
 }
 
-async function loadBannerDataUrl(url = BANNER_URL) {
+function getCandidateUrls() {
+  const urls = []
+  if (typeof document !== 'undefined' && document.baseURI) {
+    try {
+      urls.push(new URL('clean-water-banner.jpg', document.baseURI).href)
+    } catch (_) {}
+  }
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    urls.push(`${window.location.origin}/clean-water-banner.jpg`)
+  }
+  for (const p of BANNER_PATHS) {
+    if (!urls.includes(p)) urls.push(p)
+  }
+  return urls
+}
+
+function tryLoadSingleBanner(url) {
   return new Promise((resolve) => {
     const img = new Image()
     img.crossOrigin = 'anonymous'
+    const timer = setTimeout(() => resolve(null), 4000)
+
     img.onload = () => {
+      clearTimeout(timer)
       try {
+        const w = img.naturalWidth || img.width
+        const h = img.naturalHeight || img.height
+        if (!w || !h) return resolve(null)
         const canvas = document.createElement('canvas')
-        canvas.width = img.naturalWidth || img.width
-        canvas.height = img.naturalHeight || img.height
+        canvas.width = w
+        canvas.height = h
         const ctx = canvas.getContext('2d')
-        if (!ctx || !canvas.width || !canvas.height) return resolve(null)
-        ctx.drawImage(img, 0, 0)
+        if (!ctx) return resolve(null)
+        ctx.drawImage(img, 0, 0, w, h)
         resolve({
-          dataUrl: canvas.toDataURL('image/jpeg', 0.9),
-          naturalWidth: canvas.width,
-          naturalHeight: canvas.height,
+          dataUrl: canvas.toDataURL('image/jpeg', 0.92),
+          naturalWidth: w,
+          naturalHeight: h,
         })
       } catch (_) {
         resolve(null)
       }
     }
-    img.onerror = () => resolve(null)
+
+    img.onerror = () => {
+      clearTimeout(timer)
+      resolve(null)
+    }
+
     img.src = url
   })
+}
+
+async function loadBannerDataUrl() {
+  const candidates = getCandidateUrls()
+  for (const url of candidates) {
+    const info = await tryLoadSingleBanner(url)
+    if (info?.dataUrl) return info
+  }
+  return null
 }
 
 function drawPageHeaderBanner(pdf, bannerInfo, marginX, topY, usableWidth) {
@@ -47,7 +87,7 @@ function drawPageHeaderBanner(pdf, bannerInfo, marginX, topY, usableWidth) {
   }
   const ratio = bannerInfo.naturalHeight / bannerInfo.naturalWidth
   // ارتفاع منخفض وعريض لعدم استهلاك مساحة الجدول
-  const bannerHeightMm = Math.min(22, Math.max(13, usableWidth * ratio))
+  const bannerHeightMm = Math.min(20, Math.max(12, usableWidth * ratio))
   pdf.addImage(
     bannerInfo.dataUrl,
     'JPEG',
@@ -59,6 +99,23 @@ function drawPageHeaderBanner(pdf, bannerInfo, marginX, topY, usableWidth) {
     'FAST'
   )
   return bannerHeightMm + 3
+}
+
+async function waitForCloneImages(root) {
+  const imgs = Array.from(root.querySelectorAll('img'))
+  if (!imgs.length) return
+  await Promise.all(
+    imgs.map(
+      (img) =>
+        new Promise((resolve) => {
+          if (img.complete && img.naturalWidth > 0) return resolve()
+          const done = () => resolve()
+          const t = setTimeout(done, 3500)
+          img.addEventListener('load', () => { clearTimeout(t); done() }, { once: true })
+          img.addEventListener('error', () => { clearTimeout(t); done() }, { once: true })
+        })
+    )
+  )
 }
 
 export async function createPdfBlobFromElement(element) {
@@ -73,7 +130,7 @@ export async function createPdfBlobFromElement(element) {
   }
   await waitFrames(2)
 
-  const bannerInfo = await loadBannerDataUrl(BANNER_URL)
+  const bannerInfo = await loadBannerDataUrl()
 
   const pdf = new jsPDF({
     orientation: 'portrait',
@@ -118,6 +175,19 @@ export async function createPdfBlobFromElement(element) {
 
   clone.querySelectorAll('button, [data-no-pdf="true"]').forEach((el) => el.remove())
 
+  // إزالة بنر الشعار المضمّن داخل المعاينة حتى لا يتكرر مع ترويسة PDF العريضة
+  clone.querySelectorAll('img').forEach((img) => {
+    const src = String(img.getAttribute('src') || '')
+    if (src.includes('clean-water-banner')) {
+      const box = img.parentElement
+      if (box && box.children.length === 1) {
+        box.remove()
+      } else {
+        img.remove()
+      }
+    }
+  })
+
   clone.querySelectorAll('*').forEach((el) => {
     if (!(el instanceof HTMLElement)) return
     el.style.letterSpacing = '0px'
@@ -150,6 +220,7 @@ export async function createPdfBlobFromElement(element) {
   document.body.appendChild(wrapper)
 
   try {
+    await waitForCloneImages(clone)
     await waitFrames(2)
 
     const blocks = Array.from(clone.children).filter((el) => {
