@@ -1,20 +1,6 @@
-/**
- * Barcode / QR scanner — native BarcodeDetector where available (Android /
- * Chrome, which is where POS and inventory apps overwhelmingly run), with a
- * ZXing WASM fallback loaded from CDN everywhere else (iOS Safari has no
- * BarcodeDetector). Same lifecycle as the other detection libs: start returns
- * a detector with { video, onResult, stop }.
- *
- * onResult fires ONCE per newly seen code (with a re-scan cooldown), not per
- * frame — "scan item → beep → add line" is the dominant flow and per-frame
- * repeats of the same EAN would double-add.
- */
+import { openBarcodeCamera, isSupported as cameraSupported } from './_vision-loader'
 
-import { openBarcodeCamera, isSupported as cameraSupported, withTimeout } from './_vision-loader'
-
-const ZXING_CDN = 'https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/+esm'
-const ZXING_LOAD_TIMEOUT_MS = 60000
-const RESCAN_COOLDOWN_MS = 1200
+const RESCAN_COOLDOWN_MS = 1000
 
 const DEFAULT_FORMATS = [
   'code_128', 'code_39', 'ean_13', 'ean_8', 'upc_a',
@@ -23,47 +9,6 @@ const DEFAULT_FORMATS = [
 
 const hasNativeDetector = () =>
   typeof window !== 'undefined' && typeof window.BarcodeDetector === 'function'
-
-// ─────────────────────────────────────────────
-// ZXing module loader (singleton, CDN)
-// ─────────────────────────────────────────────
-
-let _zxing = null
-let _zxingLoading = null
-
-function loadZxing() {
-  if (_zxing) return Promise.resolve(_zxing)
-  if (_zxingLoading) return _zxingLoading
-
-  console.log('[barcode] no native BarcodeDetector — loading ZXing from CDN...')
-
-  async function attemptLoad() {
-    try {
-      return await import(/* @vite-ignore */ ZXING_CDN)
-    } catch (e) {
-      console.warn('[barcode] dynamic import failed: ' + e.message + ' — trying script tag fallback')
-    }
-    return new Promise((resolve, reject) => {
-      const cbId = '__zx_' + Math.random().toString(36).slice(2)
-      window[cbId] = (mod) => { delete window[cbId]; resolve(mod) }
-      const script = document.createElement('script')
-      script.type = 'module'
-      script.textContent = 'import*as m from"' + ZXING_CDN + '";window["' + cbId + '"](m);'
-      script.onerror = () => { delete window[cbId]; reject(new Error('Script tag loading also failed')) }
-      document.head.appendChild(script)
-    })
-  }
-
-  _zxingLoading = withTimeout(ZXING_LOAD_TIMEOUT_MS, attemptLoad())
-    .then((mod) => { _zxing = mod; _zxingLoading = null; return mod })
-    .catch((err) => { _zxingLoading = null; throw new Error('Failed to load barcode reader: ' + err.message) })
-
-  return _zxingLoading
-}
-
-// ─────────────────────────────────────────────
-// Shared bits
-// ─────────────────────────────────────────────
 
 function makeVideo(stream) {
   const video = document.createElement('video')
@@ -110,48 +55,146 @@ function makeEmitter() {
       const last = lastFired.get(normalized) || 0
       if (now - last < RESCAN_COOLDOWN_MS) return
       lastFired.set(normalized, now)
-      console.log('[barcode] detected:', normalized, 'format:', format || 'unknown')
       if (callback) callback({ value: normalized, format: format || 'unknown' })
     },
   }
 }
 
-function buildZxingHints(zxing, formats) {
-  try {
-    const { DecodeHintType, BarcodeFormat } = zxing
-    if (!DecodeHintType) return undefined
+/**
+ * قارئ باركود خطي (1D) محلي سريع يعمل على Canvas بدون إنترنت وبدون CDN
+ * يقرأ الخطوط السوداء والبيضاء عبر مسح عدة صفوف أفقية في منطقة الإطار
+ */
+const CODE39_PATTERNS = {
+  '0': 'nnnwwnwnn', '1': 'wnnwnnnnw', '2': 'nnwwnnnnw', '3': 'wnwwnnnnn',
+  '4': 'nnnwwnnnw', '5': 'wnnwwnnnn', '6': 'nnwwwnnnn', '7': 'nnnwnnwnw',
+  '8': 'wnnwnnwnn', '9': 'nnwwnnwnn', 'A': 'wnnnnwnnw', 'B': 'nnwnnwnnw',
+  'C': 'wnwnnwnnn', 'D': 'nnnnwwnnw', 'E': 'wnnnwwnnn', 'F': 'nnwnwwnnn',
+  'G': 'nnnnnwwnw', 'H': 'wnnnnwwnn', 'I': 'nnwnnwwnn', 'J': 'nnnnwwwnn',
+  'K': 'wnnnnnnww', 'L': 'nnwnnnnww', 'M': 'wnwnnnnwn', 'N': 'nnnnwnnww',
+  'O': 'wnnnwnnwn', 'P': 'nnwnwnnwn', 'Q': 'nnnnnnwww', 'R': 'wnnnnnwwn',
+  'S': 'nnwnnnwwn', 'T': 'nnnnwnwwn', 'U': 'wwnnnnnnw', 'V': 'nwwnnnnnw',
+  'W': 'wwwnnnnnn', 'X': 'nwnnwnnnw', 'Y': 'wwnnwnnnn', 'Z': 'nwwnwnnnn',
+  '-': 'nwnnnnwnw', '.': 'wwnnnnwnn', ' ': 'nwwnnnwnn', '$': 'nwnwnwnnn',
+  '/': 'nwnwnnnwn', '+': 'nwnnnwnwn', '%': 'nnnwnwnwn', '*': 'nwnnwnwnn',
+}
 
-    const hints = new Map()
-    if (DecodeHintType.TRY_HARDER !== undefined) {
-      hints.set(DecodeHintType.TRY_HARDER, true)
-    }
+const CODE39_REV = Object.fromEntries(
+  Object.entries(CODE39_PATTERNS).map(([ch, pat]) => [pat, ch])
+)
 
-    if (BarcodeFormat && Array.isArray(formats) && formats.length) {
-      const mapFormat = {
-        code_128: BarcodeFormat.CODE_128,
-        code_39: BarcodeFormat.CODE_39,
-        ean_13: BarcodeFormat.EAN_13,
-        ean_8: BarcodeFormat.EAN_8,
-        upc_a: BarcodeFormat.UPC_A,
-        upc_e: BarcodeFormat.UPC_E,
-        qr_code: BarcodeFormat.QR_CODE,
-        itf: BarcodeFormat.ITF,
-        codabar: BarcodeFormat.CODABAR,
-        data_matrix: BarcodeFormat.DATA_MATRIX,
-      }
-      const possible = formats
-        .map((f) => mapFormat[String(f).toLowerCase()])
-        .filter((v) => v !== undefined)
-
-      if (possible.length && DecodeHintType.POSSIBLE_FORMATS !== undefined) {
-        hints.set(DecodeHintType.POSSIBLE_FORMATS, possible)
-      }
-    }
-
-    return hints.size ? hints : undefined
-  } catch (_) {
-    return undefined
+function decodeCode39FromRow(grayRow, width) {
+  // تحويل الصف إلى ثنائي (أسود=1، أبيض=0) باستخدام عتبة ديناميكية
+  let minV = 255
+  let maxV = 0
+  for (let x = 0; x < width; x++) {
+    const v = grayRow[x]
+    if (v < minV) minV = v
+    if (v > maxV) maxV = v
   }
+  if (maxV - minV < 45) return null
+  const threshold = (minV + maxV) / 2
+
+  const bars = []
+  let cur = grayRow[0] < threshold ? 1 : 0
+  let len = 1
+  for (let x = 1; x < width; x++) {
+    const bit = grayRow[x] < threshold ? 1 : 0
+    if (bit === cur) {
+      len += 1
+    } else {
+      bars.push({ bit, len })
+      cur = bit
+      len = 1
+    }
+  }
+  bars.push({ bit: cur, len })
+
+  // إزالة الأطراف البيضاء الخارجية
+  while (bars.length && bars[0].bit === 0) bars.shift()
+  while (bars.length && bars[bars.length - 1].bit === 0) bars.pop()
+
+  // كل حرف Code 39 يتكون من 9 عناصر (5 أشرطة + 4 فراغات) يليه فراغ فاصل واحد = 10 عناصر
+  for (let start = 0; start + 9 <= bars.length; start++) {
+    const slice = bars.slice(start, start + 9)
+    const widths = slice.map((b) => b.len)
+    const avg = widths.reduce((a, b) => a + b, 0) / widths.length
+    if (avg < 1.2) continue
+
+    const narrowMax = avg * 1.45
+    const pat = widths.map((w) => (w > narrowMax ? 'w' : 'n')).join('')
+    if (CODE39_REV[pat] !== '*') continue
+
+    let decoded = ''
+    let idx = start
+    let ok = true
+    while (idx + 9 <= bars.length) {
+      const charBars = bars.slice(idx, idx + 9)
+      const cWidths = charBars.map((b) => b.len)
+      const cAvg = cWidths.reduce((a, b) => a + b, 0) / cWidths.length
+      const cThresh = cAvg * 1.45
+      const cPat = cWidths.map((w) => (w > cThresh ? 'w' : 'n')).join('')
+      const ch = CODE39_REV[cPat]
+      if (!ch) {
+        ok = false
+        break
+      }
+      if (ch === '*') {
+        if (decoded.length > 0) {
+          return decoded
+        }
+      } else {
+        decoded += ch
+      }
+      idx += 10 // تجاوز الـ 9 عناصر + فراغ الفاصل
+    }
+    if (ok && decoded.length > 0) return decoded
+  }
+
+  return null
+}
+
+function scanLinearFallback(video, workCanvas) {
+  const vw = video.videoWidth
+  const vh = video.videoHeight
+  if (!vw || !vh) return null
+
+  const cropW = Math.min(vw, Math.max(240, Math.round(vw * 0.84)))
+  const cropH = Math.min(vh, Math.max(120, Math.round(vh * 0.45)))
+  const sx = Math.max(0, Math.round((vw - cropW) / 2))
+  const sy = Math.max(0, Math.round((vh - cropH) / 2))
+
+  workCanvas.width = cropW
+  workCanvas.height = cropH
+  const ctx = workCanvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) return null
+
+  ctx.drawImage(video, sx, sy, cropW, cropH, 0, 0, cropW, cropH)
+  const imgData = ctx.getImageData(0, 0, cropW, cropH)
+  const data = imgData.data
+  const grayRow = new Uint8Array(cropW)
+
+  const sampleRows = [
+    Math.round(cropH * 0.3),
+    Math.round(cropH * 0.42),
+    Math.round(cropH * 0.5),
+    Math.round(cropH * 0.58),
+    Math.round(cropH * 0.7),
+  ]
+
+  for (const y of sampleRows) {
+    if (y < 0 || y >= cropH) continue
+    const rowOffset = y * cropW * 4
+    for (let x = 0; x < cropW; x++) {
+      const i = rowOffset + x * 4
+      grayRow[x] = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8
+    }
+    const val = decodeCode39FromRow(grayRow, cropW)
+    if (val && val.length >= 2) {
+      return { value: val, format: 'code_39' }
+    }
+  }
+
+  return null
 }
 
 export const barcode = {
@@ -160,78 +203,65 @@ export const barcode = {
   async scan({ camera = 'back', formats = DEFAULT_FORMATS, onProgress } = {}) {
     const progress = (t) => { if (onProgress) onProgress(t) }
 
-    if (hasNativeDetector()) {
-      progress('Opening camera…')
-      const stream = await openBarcodeCamera(camera)
-      const video = makeVideo(stream)
-      await ensureVideoPlaying(video)
-      console.log('[barcode] native BarcodeDetector, camera ' + video.videoWidth + 'x' + video.videoHeight)
-
-      let detector
-      try {
-        detector = new window.BarcodeDetector({ formats })
-      } catch {
-        detector = new window.BarcodeDetector()
-      }
-
-      const emitter = makeEmitter()
-      let stopped = false
-      let busy = false
-      let rafId = null
-
-      function tick() {
-        if (stopped) return
-        if (!busy && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
-          busy = true
-          detector.detect(video)
-            .then((results) => {
-              if (stopped) return
-              for (const r of results || []) emitter.fire(r.rawValue, r.format)
-            })
-            .catch(() => {})
-            .finally(() => { busy = false })
-        }
-        rafId = requestAnimationFrame(tick)
-      }
-      rafId = requestAnimationFrame(tick)
-
-      return {
-        video,
-        onResult: emitter.onResult,
-        stop() {
-          if (stopped) return
-          stopped = true
-          if (rafId) cancelAnimationFrame(rafId)
-          stream.getTracks().forEach((t) => t.stop())
-          video.srcObject = null
-          console.log('[barcode] stopped')
-        },
-      }
-    }
-
-    progress('Loading barcode reader…')
-    const zxing = await loadZxing()
     progress('Opening camera…')
     const stream = await openBarcodeCamera(camera)
     const video = makeVideo(stream)
     await ensureVideoPlaying(video)
 
-    const hints = buildZxingHints(zxing, formats)
-    const reader = hints
-      ? new zxing.BrowserMultiFormatReader(hints)
-      : new zxing.BrowserMultiFormatReader()
+    let detector = null
+    if (hasNativeDetector()) {
+      try {
+        detector = new window.BarcodeDetector({ formats })
+      } catch {
+        try {
+          detector = new window.BarcodeDetector()
+        } catch {
+          detector = null
+        }
+      }
+    }
 
     const emitter = makeEmitter()
+    const workCanvas = document.createElement('canvas')
     let stopped = false
+    let busy = false
+    let rafId = null
 
-    console.log('[barcode] ZXing fallback, camera ' + video.videoWidth + 'x' + video.videoHeight)
+    async function detectFrame() {
+      if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return
 
-    const controls = await reader.decodeFromStream(stream, video, (result) => {
-      if (stopped || !result) return
-      let format = 'unknown'
-      try { format = String(result.getBarcodeFormat()) } catch { /* best effort */ }
-      emitter.fire(result.getText(), format)
-    })
+      if (detector) {
+        try {
+          const results = await detector.detect(video)
+          if (Array.isArray(results) && results.length > 0) {
+            for (const r of results) {
+              emitter.fire(r.rawValue, r.format)
+            }
+            return
+          }
+        } catch (_) {}
+      }
+
+      const fallbackHit = scanLinearFallback(video, workCanvas)
+      if (fallbackHit) {
+        emitter.fire(fallbackHit.value, fallbackHit.format)
+      }
+    }
+
+    function tick() {
+      if (stopped) return
+      if (!busy) {
+        busy = true
+        detectFrame()
+          .catch(() => {})
+          .finally(() => {
+            busy = false
+          })
+      }
+      rafId = requestAnimationFrame(tick)
+    }
+
+    rafId = requestAnimationFrame(tick)
 
     return {
       video,
@@ -239,10 +269,11 @@ export const barcode = {
       stop() {
         if (stopped) return
         stopped = true
-        try { controls.stop() } catch { /* already stopped */ }
+        if (rafId) cancelAnimationFrame(rafId)
+        workCanvas.width = 0
+        workCanvas.height = 0
         stream.getTracks().forEach((t) => t.stop())
         video.srcObject = null
-        console.log('[barcode] stopped')
       },
     }
   },
