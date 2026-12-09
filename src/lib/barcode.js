@@ -60,106 +60,200 @@ function makeEmitter() {
   }
 }
 
-/**
- * قارئ باركود خطي (1D) محلي سريع يعمل على Canvas بدون إنترنت وبدون CDN
- * يقرأ الخطوط السوداء والبيضاء عبر مسح عدة صفوف أفقية في منطقة الإطار
- */
-const CODE39_PATTERNS = {
-  '0': 'nnnwwnwnn', '1': 'wnnwnnnnw', '2': 'nnwwnnnnw', '3': 'wnwwnnnnn',
-  '4': 'nnnwwnnnw', '5': 'wnnwwnnnn', '6': 'nnwwwnnnn', '7': 'nnnwnnwnw',
-  '8': 'wnnwnnwnn', '9': 'nnwwnnwnn', 'A': 'wnnnnwnnw', 'B': 'nnwnnwnnw',
-  'C': 'wnwnnwnnn', 'D': 'nnnnwwnnw', 'E': 'wnnnwwnnn', 'F': 'nnwnwwnnn',
-  'G': 'nnnnnwwnw', 'H': 'wnnnnwwnn', 'I': 'nnwnnwwnn', 'J': 'nnnnwwwnn',
-  'K': 'wnnnnnnww', 'L': 'nnwnnnnww', 'M': 'wnwnnnnwn', 'N': 'nnnnwnnww',
-  'O': 'wnnnwnnwn', 'P': 'nnwnwnnwn', 'Q': 'nnnnnnwww', 'R': 'wnnnnnwwn',
-  'S': 'nnwnnnwwn', 'T': 'nnnnwnwwn', 'U': 'wwnnnnnnw', 'V': 'nwwnnnnnw',
-  'W': 'wwwnnnnnn', 'X': 'nwnnwnnnw', 'Y': 'wwnnwnnnn', 'Z': 'nwwnwnnnn',
-  '-': 'nwnnnnwnw', '.': 'wwnnnnwnn', ' ': 'nwwnnnwnn', '$': 'nwnwnwnnn',
-  '/': 'nwnwnnnwn', '+': 'nwnnnwnwn', '%': 'nnnwnwnwn', '*': 'nwnnwnwnn',
+// ─────────────────────────────────────────────
+// Code 128 local decoder (no internet / no CDN)
+// ─────────────────────────────────────────────
+const CODE128_PATTERNS = [
+  [2,1,2,2,2,2], [2,2,2,1,2,2], [2,2,2,2,2,1], [1,2,1,2,2,3], [1,2,1,3,2,2], [1,3,1,2,2,2],
+  [1,2,2,2,1,3], [1,2,2,3,1,2], [1,3,2,2,1,2], [2,2,1,2,1,3], [2,2,1,3,1,2], [2,3,1,2,1,2],
+  [1,1,2,2,3,2], [1,2,2,1,3,2], [1,2,2,2,3,1], [1,1,3,2,2,2], [1,2,3,1,2,2], [1,2,3,2,2,1],
+  [2,2,3,2,1,1], [2,2,1,1,3,2], [2,2,1,2,3,1], [2,1,3,2,1,2], [2,2,3,1,1,2], [3,1,2,1,3,1],
+  [3,1,1,2,2,2], [3,2,1,1,2,2], [3,2,1,2,2,1], [3,1,2,2,1,2], [3,2,2,1,1,2], [3,2,2,2,1,1],
+  [2,1,2,1,2,3], [2,1,2,3,2,1], [2,3,2,1,2,1], [1,1,1,3,2,3], [1,3,1,1,2,3], [1,3,1,3,2,1],
+  [1,1,2,3,1,3], [1,3,2,1,1,3], [1,3,2,3,1,1], [2,1,1,3,1,3], [2,3,1,1,1,3], [2,3,1,3,1,1],
+  [1,1,2,1,3,3], [1,1,2,3,3,1], [1,3,2,1,3,1], [1,1,3,1,2,3], [1,1,3,3,2,1], [1,3,3,1,2,1],
+  [3,1,3,1,2,1], [2,1,1,3,3,1], [2,3,1,1,3,1], [2,1,3,1,1,3], [2,1,3,3,1,1], [2,1,3,1,3,1],
+  [3,1,1,1,2,3], [3,1,1,3,2,1], [3,3,1,1,2,1], [3,1,2,1,1,3], [3,1,2,3,1,1], [3,3,2,1,1,1],
+  [3,1,4,1,1,1], [2,2,1,4,1,1], [4,3,1,1,1,1], [1,1,1,2,2,4], [1,1,1,4,2,2], [1,2,1,1,2,4],
+  [1,2,1,4,2,1], [1,4,1,1,2,2], [1,4,1,2,2,1], [1,1,2,2,1,4], [1,1,2,4,1,2], [1,2,2,1,1,4],
+  [1,2,2,4,1,1], [1,4,2,1,1,2], [1,4,2,2,1,1], [2,4,1,2,1,1], [2,2,1,1,1,4], [4,1,3,1,1,1],
+  [2,4,1,1,1,2], [1,3,4,1,1,1], [1,1,1,2,4,2], [1,2,1,1,4,2], [1,2,1,2,4,1], [1,1,4,2,1,2],
+  [1,2,4,1,1,2], [1,2,4,2,1,1], [4,1,1,2,1,2], [4,2,1,1,1,2], [4,2,1,2,1,1], [2,1,2,1,4,1],
+  [2,1,4,1,2,1], [4,1,2,1,2,1], [1,1,1,1,4,3], [1,1,1,3,4,1], [1,3,1,1,4,1], [1,1,4,1,1,3],
+  [1,1,4,3,1,1], [4,1,1,1,1,3], [4,1,1,3,1,1], [1,1,3,1,4,1], [1,1,4,1,3,1], [3,1,1,1,4,1],
+  [4,1,1,1,3,1], [2,1,1,4,1,2], [2,1,1,2,1,4], [2,1,1,2,3,2], [2,3,3,1,1,1,2],
+]
+
+function code128ValueToChar(val, charset) {
+  if (val < 0 || val > 102) return ''
+  if (charset === 'C') {
+    return val < 10 ? '0' + val : String(val)
+  }
+  if (charset === 'A') {
+    if (val < 64) return String.fromCharCode(val + 32)
+    if (val < 96) return String.fromCharCode(val - 64)
+    return ''
+  }
+  if (val < 96) return String.fromCharCode(val + 32)
+  return ''
 }
 
-const CODE39_REV = Object.fromEntries(
-  Object.entries(CODE39_PATTERNS).map(([ch, pat]) => [pat, ch])
-)
+function matchCode128Symbol(bars, unitPx, patternList = CODE128_PATTERNS) {
+  let bestIdx = -1
+  let bestErr = Infinity
+  const len = bars.length
+  for (let i = 0; i < patternList.length; i++) {
+    const pat = patternList[i]
+    if (pat.length !== len) continue
+    let err = 0
+    for (let j = 0; j < len; j++) {
+      const diff = bars[j] - pat[j] * unitPx
+      err += diff * diff
+    }
+    if (err < bestErr) {
+      bestErr = err
+      bestIdx = i
+    }
+  }
+  return { index: bestIdx, err: bestErr }
+}
 
-function decodeCode39FromRow(grayRow, width) {
-  // تحويل الصف إلى ثنائي (أسود=1، أبيض=0) باستخدام عتبة ديناميكية
+function decodeCode128FromRow(grayRow, width) {
+  // تطبيع التباين محلياً لتقليل أثر الظلال أو الإضاءة المائلة
+  const normalized = new Uint8Array(width)
+  const win = 24
+  for (let x = 0; x < width; x++) {
+    const start = Math.max(0, x - win)
+    const end = Math.min(width - 1, x + win)
+    let lo = 255
+    let hi = 0
+    for (let k = start; k <= end; k++) {
+      const v = grayRow[k]
+      if (v < lo) lo = v
+      if (v > hi) hi = v
+    }
+    const span = hi - lo
+    normalized[x] = span < 35 ? 128 : Math.round(((grayRow[x] - lo) * 255) / span)
+  }
+
   let minV = 255
   let maxV = 0
   for (let x = 0; x < width; x++) {
-    const v = grayRow[x]
+    const v = normalized[x]
     if (v < minV) minV = v
     if (v > maxV) maxV = v
   }
-  if (maxV - minV < 45) return null
+  if (maxV - minV < 60) return null
   const threshold = (minV + maxV) / 2
 
-  const bars = []
-  let cur = grayRow[0] < threshold ? 1 : 0
+  const runs = []
+  let cur = normalized[0] < threshold ? 1 : 0
   let len = 1
   for (let x = 1; x < width; x++) {
-    const bit = grayRow[x] < threshold ? 1 : 0
+    const bit = normalized[x] < threshold ? 1 : 0
     if (bit === cur) {
       len += 1
     } else {
-      bars.push({ bit, len })
+      runs.push({ bit, len })
       cur = bit
       len = 1
     }
   }
-  bars.push({ bit: cur, len })
+  runs.push({ bit: cur, len })
 
-  // إزالة الأطراف البيضاء الخارجية
-  while (bars.length && bars[0].bit === 0) bars.shift()
-  while (bars.length && bars[bars.length - 1].bit === 0) bars.pop()
+  for (let i = 0; i + 5 < runs.length; i++) {
+    if (runs[i].bit !== 1) continue
+    const start6 = [
+      runs[i].len, runs[i + 1].len, runs[i + 2].len,
+      runs[i + 3].len, runs[i + 4].len, runs[i + 5].len,
+    ]
+    const sum11 = start6.reduce((a, b) => a + b, 0)
+    const unitPx = sum11 / 11
+    if (unitPx < 1.0) continue
 
-  // كل حرف Code 39 يتكون من 9 عناصر (5 أشرطة + 4 فراغات) يليه فراغ فاصل واحد = 10 عناصر
-  for (let start = 0; start + 9 <= bars.length; start++) {
-    const slice = bars.slice(start, start + 9)
-    const widths = slice.map((b) => b.len)
-    const avg = widths.reduce((a, b) => a + b, 0) / widths.length
-    if (avg < 1.2) continue
+    const m = matchCode128Symbol(start6, unitPx)
+    if (m.index < 103 || m.index > 105) continue
+    if (m.err > unitPx * unitPx * 28) continue
 
-    const narrowMax = avg * 1.45
-    const pat = widths.map((w) => (w > narrowMax ? 'w' : 'n')).join('')
-    if (CODE39_REV[pat] !== '*') continue
+    let charset = m.index === 103 ? 'A' : m.index === 104 ? 'B' : 'C'
+    let shiftOnce = false
+    let out = ''
+    let pos = i + 6
+    let steps = 0
 
-    let decoded = ''
-    let idx = start
-    let ok = true
-    while (idx + 9 <= bars.length) {
-      const charBars = bars.slice(idx, idx + 9)
-      const cWidths = charBars.map((b) => b.len)
-      const cAvg = cWidths.reduce((a, b) => a + b, 0) / cWidths.length
-      const cThresh = cAvg * 1.45
-      const cPat = cWidths.map((w) => (w > cThresh ? 'w' : 'n')).join('')
-      const ch = CODE39_REV[cPat]
-      if (!ch) {
-        ok = false
+    while (pos + 5 < runs.length && steps < 40) {
+      steps += 1
+      const symBars = [
+        runs[pos].len, runs[pos + 1].len, runs[pos + 2].len,
+        runs[pos + 3].len, runs[pos + 4].len, runs[pos + 5].len,
+      ]
+      const symSum = symBars.reduce((a, b) => a + b, 0)
+      const localUnit = symSum / 11
+      if (localUnit < 0.7) break
+
+      // التحقق من رمز التوقف (7 عناصر) إذا كان متاحاً
+      if (pos + 6 < runs.length) {
+        const stop7 = [
+          runs[pos].len, runs[pos + 1].len, runs[pos + 2].len,
+          runs[pos + 3].len, runs[pos + 4].len, runs[pos + 5].len, runs[pos + 6].len,
+        ]
+        const stopUnit = stop7.reduce((a, b) => a + b, 0) / 13
+        const stopMatch = matchCode128Symbol(stop7, stopUnit, [CODE128_PATTERNS[106]])
+        if (stopMatch.index === 0 && stopMatch.err <= stopUnit * stopUnit * 32 && out.length >= 2) {
+          return out
+        }
+      }
+
+      const cand = matchCode128Symbol(symBars, localUnit)
+      if (cand.index < 0 || cand.err > localUnit * localUnit * 30) break
+      if (cand.index === 106) {
+        if (out.length >= 2) return out
         break
       }
-      if (ch === '*') {
-        if (decoded.length > 0) {
-          return decoded
+
+      // إذا كان الرمز التالي هو رمز التوقف (106 بـ 7 عناصر)، فهذا الرمز الحالي هو رمز التحقق (Checksum)
+      if (pos + 12 < runs.length) {
+        const afterChecksum7 = [
+          runs[pos + 6].len, runs[pos + 7].len, runs[pos + 8].len,
+          runs[pos + 9].len, runs[pos + 10].len, runs[pos + 11].len, runs[pos + 12].len,
+        ]
+        const afterUnit = afterChecksum7.reduce((a, b) => a + b, 0) / 13
+        const afterMatch = matchCode128Symbol(afterChecksum7, afterUnit, [CODE128_PATTERNS[106]])
+        if (afterMatch.index === 0 && afterMatch.err <= afterUnit * afterUnit * 32 && out.length >= 2) {
+          return out
         }
-      } else {
-        decoded += ch
       }
-      idx += 10 // تجاوز الـ 9 عناصر + فراغ الفاصل
+
+      if (cand.index === 100) {
+        charset = 'B'
+      } else if (cand.index === 101) {
+        charset = 'A'
+      } else if (cand.index === 99) {
+        charset = 'C'
+      } else if (cand.index === 98 && charset !== 'C') {
+        shiftOnce = true
+      } else {
+        const activeSet = shiftOnce ? (charset === 'A' ? 'B' : 'A') : charset
+        shiftOnce = false
+        out += code128ValueToChar(cand.index, activeSet)
+      }
+
+      pos += 6
     }
-    if (ok && decoded.length > 0) return decoded
+
+    if (out.length >= 2) return out
   }
 
   return null
 }
 
-function scanLinearFallback(video, workCanvas) {
+function scanCode128Fallback(video, workCanvas) {
   const vw = video.videoWidth
   const vh = video.videoHeight
   if (!vw || !vh) return null
 
-  const cropW = Math.min(vw, Math.max(240, Math.round(vw * 0.84)))
-  const cropH = Math.min(vh, Math.max(120, Math.round(vh * 0.45)))
+  const cropW = Math.min(vw, Math.max(280, Math.round(vw * 0.92)))
+  const cropH = Math.min(vh, Math.max(160, Math.round(vh * 0.6)))
   const sx = Math.max(0, Math.round((vw - cropW) / 2))
   const sy = Math.max(0, Math.round((vh - cropH) / 2))
 
@@ -174,11 +268,13 @@ function scanLinearFallback(video, workCanvas) {
   const grayRow = new Uint8Array(cropW)
 
   const sampleRows = [
-    Math.round(cropH * 0.3),
+    Math.round(cropH * 0.22),
+    Math.round(cropH * 0.32),
     Math.round(cropH * 0.42),
     Math.round(cropH * 0.5),
     Math.round(cropH * 0.58),
-    Math.round(cropH * 0.7),
+    Math.round(cropH * 0.68),
+    Math.round(cropH * 0.78),
   ]
 
   for (const y of sampleRows) {
@@ -188,9 +284,9 @@ function scanLinearFallback(video, workCanvas) {
       const i = rowOffset + x * 4
       grayRow[x] = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8
     }
-    const val = decodeCode39FromRow(grayRow, cropW)
-    if (val && val.length >= 2) {
-      return { value: val, format: 'code_39' }
+    const val128 = decodeCode128FromRow(grayRow, cropW)
+    if (val128 && val128.length >= 2) {
+      return { value: val128, format: 'code_128' }
     }
   }
 
@@ -242,7 +338,7 @@ export const barcode = {
         } catch (_) {}
       }
 
-      const fallbackHit = scanLinearFallback(video, workCanvas)
+      const fallbackHit = scanCode128Fallback(video, workCanvas)
       if (fallbackHit) {
         emitter.fire(fallbackHit.value, fallbackHit.format)
       }
