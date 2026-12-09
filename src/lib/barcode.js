@@ -50,7 +50,7 @@ function makeEmitter() {
     onResult(fn) { callback = fn },
     fire(value, format) {
       const normalized = String(value ?? '').trim()
-      if (!normalized) return
+      if (!normalized || normalized.length < 3) return
       const now = Date.now()
       const last = lastFired.get(normalized) || 0
       if (now - last < RESCAN_COOLDOWN_MS) return
@@ -61,7 +61,7 @@ function makeEmitter() {
 }
 
 // ─────────────────────────────────────────────
-// Code 128 local decoder (no internet / no CDN)
+// Code 128 strict local decoder (no internet / no CDN)
 // ─────────────────────────────────────────────
 const CODE128_PATTERNS = [
   [2,1,2,2,2,2], [2,2,2,1,2,2], [2,2,2,2,2,1], [1,2,1,2,2,3], [1,2,1,3,2,2], [1,3,1,2,2,2],
@@ -90,11 +90,11 @@ function code128ValueToChar(val, charset) {
     return val < 10 ? '0' + val : String(val)
   }
   if (charset === 'A') {
-    if (val < 64) return String.fromCharCode(val + 32)
-    if (val < 96) return String.fromCharCode(val - 64)
+    if (val >= 0 && val <= 63) return String.fromCharCode(val + 32)
+    if (val >= 64 && val <= 95) return String.fromCharCode(val - 64)
     return ''
   }
-  if (val < 96) return String.fromCharCode(val + 32)
+  if (val >= 0 && val <= 95) return String.fromCharCode(val + 32)
   return ''
 }
 
@@ -118,39 +118,28 @@ function matchCode128Symbol(bars, unitPx, patternList = CODE128_PATTERNS) {
   return { index: bestIdx, err: bestErr }
 }
 
-function decodeCode128FromRow(grayRow, width) {
-  // تطبيع التباين محلياً لتقليل أثر الظلال أو الإضاءة المائلة
-  const normalized = new Uint8Array(width)
-  const win = 24
-  for (let x = 0; x < width; x++) {
-    const start = Math.max(0, x - win)
-    const end = Math.min(width - 1, x + win)
-    let lo = 255
-    let hi = 0
-    for (let k = start; k <= end; k++) {
-      const v = grayRow[k]
-      if (v < lo) lo = v
-      if (v > hi) hi = v
-    }
-    const span = hi - lo
-    normalized[x] = span < 35 ? 128 : Math.round(((grayRow[x] - lo) * 255) / span)
-  }
+function isValidBarcodeText(text) {
+  if (!text || text.length < 4) return false
+  // قبول الحروف الإنجليزية والأرقام والرموز الشائعة في الأكواد مثل PVC-1019
+  return /^[A-Za-z0-9\-_./+]+$/.test(text)
+}
 
+function decodeCode128FromRow(grayRow, width) {
   let minV = 255
   let maxV = 0
   for (let x = 0; x < width; x++) {
-    const v = normalized[x]
+    const v = grayRow[x]
     if (v < minV) minV = v
     if (v > maxV) maxV = v
   }
-  if (maxV - minV < 60) return null
+  if (maxV - minV < 75) return null
   const threshold = (minV + maxV) / 2
 
   const runs = []
-  let cur = normalized[0] < threshold ? 1 : 0
+  let cur = grayRow[0] < threshold ? 1 : 0
   let len = 1
   for (let x = 1; x < width; x++) {
-    const bit = normalized[x] < threshold ? 1 : 0
+    const bit = grayRow[x] < threshold ? 1 : 0
     if (bit === cur) {
       len += 1
     } else {
@@ -169,19 +158,20 @@ function decodeCode128FromRow(grayRow, width) {
     ]
     const sum11 = start6.reduce((a, b) => a + b, 0)
     const unitPx = sum11 / 11
-    if (unitPx < 1.0) continue
+    if (unitPx < 1.3) continue
 
     const m = matchCode128Symbol(start6, unitPx)
     if (m.index < 103 || m.index > 105) continue
-    if (m.err > unitPx * unitPx * 28) continue
+    if (m.err > unitPx * unitPx * 12) continue
 
     let charset = m.index === 103 ? 'A' : m.index === 104 ? 'B' : 'C'
     let shiftOnce = false
     let out = ''
     let pos = i + 6
     let steps = 0
+    let sawStop = false
 
-    while (pos + 5 < runs.length && steps < 40) {
+    while (pos + 5 < runs.length && steps < 35) {
       steps += 1
       const symBars = [
         runs[pos].len, runs[pos + 1].len, runs[pos + 2].len,
@@ -189,9 +179,9 @@ function decodeCode128FromRow(grayRow, width) {
       ]
       const symSum = symBars.reduce((a, b) => a + b, 0)
       const localUnit = symSum / 11
-      if (localUnit < 0.7) break
+      if (localUnit < 1.0) break
 
-      // التحقق من رمز التوقف (7 عناصر) إذا كان متاحاً
+      // رمز التوقف (7 عناصر)
       if (pos + 6 < runs.length) {
         const stop7 = [
           runs[pos].len, runs[pos + 1].len, runs[pos + 2].len,
@@ -199,15 +189,16 @@ function decodeCode128FromRow(grayRow, width) {
         ]
         const stopUnit = stop7.reduce((a, b) => a + b, 0) / 13
         const stopMatch = matchCode128Symbol(stop7, stopUnit, [CODE128_PATTERNS[106]])
-        if (stopMatch.index === 0 && stopMatch.err <= stopUnit * stopUnit * 32 && out.length >= 2) {
-          return out
+        if (stopMatch.index === 0 && stopMatch.err <= stopUnit * stopUnit * 14) {
+          sawStop = true
+          break
         }
       }
 
       const cand = matchCode128Symbol(symBars, localUnit)
-      if (cand.index < 0 || cand.err > localUnit * localUnit * 30) break
+      if (cand.index < 0 || cand.err > localUnit * localUnit * 14) break
       if (cand.index === 106) {
-        if (out.length >= 2) return out
+        sawStop = true
         break
       }
 
@@ -219,8 +210,9 @@ function decodeCode128FromRow(grayRow, width) {
         ]
         const afterUnit = afterChecksum7.reduce((a, b) => a + b, 0) / 13
         const afterMatch = matchCode128Symbol(afterChecksum7, afterUnit, [CODE128_PATTERNS[106]])
-        if (afterMatch.index === 0 && afterMatch.err <= afterUnit * afterUnit * 32 && out.length >= 2) {
-          return out
+        if (afterMatch.index === 0 && afterMatch.err <= afterUnit * afterUnit * 14) {
+          sawStop = true
+          break
         }
       }
 
@@ -241,7 +233,9 @@ function decodeCode128FromRow(grayRow, width) {
       pos += 6
     }
 
-    if (out.length >= 2) return out
+    if (sawStop && isValidBarcodeText(out)) {
+      return out
+    }
   }
 
   return null
@@ -252,8 +246,8 @@ function scanCode128Fallback(video, workCanvas) {
   const vh = video.videoHeight
   if (!vw || !vh) return null
 
-  const cropW = Math.min(vw, Math.max(280, Math.round(vw * 0.92)))
-  const cropH = Math.min(vh, Math.max(160, Math.round(vh * 0.6)))
+  const cropW = Math.min(vw, Math.max(280, Math.round(vw * 0.84)))
+  const cropH = Math.min(vh, Math.max(140, Math.round(vh * 0.48)))
   const sx = Math.max(0, Math.round((vw - cropW) / 2))
   const sy = Math.max(0, Math.round((vh - cropH) / 2))
 
@@ -268,13 +262,11 @@ function scanCode128Fallback(video, workCanvas) {
   const grayRow = new Uint8Array(cropW)
 
   const sampleRows = [
-    Math.round(cropH * 0.22),
-    Math.round(cropH * 0.32),
-    Math.round(cropH * 0.42),
+    Math.round(cropH * 0.35),
+    Math.round(cropH * 0.45),
     Math.round(cropH * 0.5),
-    Math.round(cropH * 0.58),
-    Math.round(cropH * 0.68),
-    Math.round(cropH * 0.78),
+    Math.round(cropH * 0.55),
+    Math.round(cropH * 0.65),
   ]
 
   for (const y of sampleRows) {
@@ -285,7 +277,7 @@ function scanCode128Fallback(video, workCanvas) {
       grayRow[x] = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8
     }
     const val128 = decodeCode128FromRow(grayRow, cropW)
-    if (val128 && val128.length >= 2) {
+    if (val128) {
       return { value: val128, format: 'code_128' }
     }
   }
