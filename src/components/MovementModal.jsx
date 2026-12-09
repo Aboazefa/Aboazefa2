@@ -1,5 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Search, ArrowDownLeft, ArrowUpRight, ClipboardCheck, ScanLine, RotateCcw, AlertTriangle } from 'lucide-react'
+import {
+  Search,
+  ArrowDownLeft,
+  ArrowUpRight,
+  ClipboardCheck,
+  ScanLine,
+  RotateCcw,
+  AlertTriangle,
+  Plus,
+  Trash2,
+  Layers,
+} from 'lucide-react'
 import Modal from './Modal'
 import ScanModal from './ScanModal'
 import { db } from '../lib/db'
@@ -21,13 +32,27 @@ function minThresholdOf(product) {
   return Number.isFinite(val) && val > 0 ? val : 0
 }
 
-export default function MovementModal({ open, onClose, products = [], presetType = 'in', presetProduct = null }) {
+function computeNextQty(type, before, amount) {
+  const dir = dirOf(type)
+  return dir === 0 ? amount : before + dir * amount
+}
+
+export default function MovementModal({
+  open,
+  onClose,
+  products = [],
+  presetType = 'in',
+  presetProduct = null,
+  onBatchSaved,
+}) {
   const [type, setType] = useState(presetType)
   const [productId, setProductId] = useState(presetProduct?.id || '')
   const [qty, setQty] = useState('')
+  const [party, setParty] = useState('')
   const [note, setNote] = useState('')
   const [search, setSearch] = useState('')
   const [scanOpen, setScanOpen] = useState(false)
+  const [draftItems, setDraftItems] = useState([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -36,9 +61,11 @@ export default function MovementModal({ open, onClose, products = [], presetType
     setType(presetType || 'in')
     setProductId(presetProduct?.id || '')
     setQty('')
+    setParty('')
     setNote('')
     setSearch('')
     setScanOpen(false)
+    setDraftItems([])
     setError('')
     setSaving(false)
   }, [open, presetType, presetProduct])
@@ -65,11 +92,79 @@ export default function MovementModal({ open, onClose, products = [], presetType
     return false
   }
 
+  function validateSingleEntry(targetProduct, rawQty, currentType) {
+    if (!targetProduct) return 'اختر المنتج أولاً'
+    if (!String(rawQty ?? '').trim()) return 'اكتب الكمية'
+    const amount = parseNum(rawQty)
+    if (!Number.isFinite(amount) || amount < 0) return 'الكمية يجب أن تكون صفراً أو أكثر'
+    if (currentType !== 'count' && amount <= 0) return 'اكتب كمية أكبر من صفر'
+
+    const before = qtyOf(targetProduct)
+    const after = computeNextQty(currentType, before, amount)
+
+    if (currentType !== 'count' && after < 0) {
+      return `الكمية المطلوبة أكبر من الرصيد المتوفر (${fmtNum(before)} ${unitOf(targetProduct)}) — لا يُسمح بالرصيد السالب`
+    }
+    if (currentType === 'count' && amount === before) {
+      return 'الرصيد المطابق للجرد هو نفس الرصيد الحالي'
+    }
+    return ''
+  }
+
+  function handleAddItemToBatch() {
+    setError('')
+    const msg = validateSingleEntry(selected, qty, type)
+    if (msg) {
+      setError(msg)
+      return
+    }
+
+    const amount = parseNum(qty)
+    const before = qtyOf(selected)
+    const after = computeNextQty(type, before, amount)
+    const diff = after - before
+
+    const newRow = {
+      productId: selected.id,
+      productName: selected.name,
+      barcode: selected.barcode || '',
+      unit: unitOf(selected),
+      qty: amount,
+      before,
+      after,
+      diff,
+    }
+
+    setDraftItems((prev) => {
+      const idx = prev.findIndex((item) => item.productId === selected.id)
+      if (idx === -1) return [...prev, newRow]
+      const updated = [...prev]
+      updated[idx] = newRow
+      return updated
+    })
+
+    setProductId('')
+    setQty('')
+    setSearch('')
+  }
+
+  function handleRemoveDraftItem(targetProductId) {
+    setDraftItems((prev) => prev.filter((item) => item.productId !== targetProductId))
+    setError('')
+  }
+
+  function handleTypeChange(nextType) {
+    setType(nextType)
+    setQty('')
+    setDraftItems([])
+    setError('')
+  }
+
   const before = qtyOf(selected)
   const amount = parseNum(qty)
   const dir = dirOf(type)
   const hasAmount = Boolean(selected) && qty.trim() !== '' && Number.isFinite(amount)
-  const after = dir === 0 ? amount : before + dir * amount
+  const after = computeNextQty(type, before, amount)
   const exceedsStock = hasAmount && type !== 'count' && after < 0
   const minThreshold = minThresholdOf(selected)
   const isOutgoing = type === 'out' || type === 'issue' || dir < 0
@@ -80,56 +175,121 @@ export default function MovementModal({ open, onClose, products = [], presetType
     minThreshold > 0 &&
     after <= minThreshold
 
+  const itemsToSave = useMemo(() => {
+    if (draftItems.length > 0) return draftItems
+    if (selected && qty.trim() !== '' && !validateSingleEntry(selected, qty, type)) {
+      const amt = parseNum(qty)
+      const b = qtyOf(selected)
+      const a = computeNextQty(type, b, amt)
+      return [
+        {
+          productId: selected.id,
+          productName: selected.name,
+          barcode: selected.barcode || '',
+          unit: unitOf(selected),
+          qty: amt,
+          before: b,
+          after: a,
+          diff: a - b,
+        },
+      ]
+    }
+    return []
+  }, [draftItems, selected, qty, type])
+
   async function save() {
     setError('')
-    if (!selected) { setError('اختر المنتج أولاً'); return }
-    if (!qty.trim()) { setError('اكتب الكمية'); return }
-    if (!Number.isFinite(amount) || amount < 0) { setError('الكمية يجب أن تكون صفراً أو أكثر'); return }
-    if (type !== 'count' && amount <= 0) { setError('اكتب كمية أكبر من صفر'); return }
-    if (type !== 'count' && after < 0) {
-      setError(`الكمية المطلوبة أكبر من الرصيد المتوفر (${fmtNum(before)} ${unitOf(selected)}) — لا يُسمح بالرصيد السالب`)
+
+    if (itemsToSave.length === 0) {
+      const msg = validateSingleEntry(selected, qty, type)
+      setError(msg || 'أضف صنفاً واحداً على الأقل إلى العملية')
       return
     }
-    if (type === 'count' && amount < 0) {
-      setError('الكمية الفعلية لا يمكن أن تكون بالسالب')
-      return
+
+    // تحقق نهائي من أرصدة كل الأصناف قبل التنفيذ
+    for (const item of itemsToSave) {
+      const freshProd = products.find((p) => p.id === item.productId)
+      const currentBefore = freshProd ? qtyOf(freshProd) : item.before
+      const nextVal = computeNextQty(type, currentBefore, item.qty)
+      if (type !== 'count' && nextVal < 0) {
+        setError(`الرصيد غير كافٍ للصنف "${item.productName}" (المتوفر ${fmtNum(currentBefore)} ${item.unit})`)
+        return
+      }
+      if (type === 'count' && nextVal === currentBefore) {
+        setError(`الرصيد المطابق للجرد للصنف "${item.productName}" هو نفس الرصيد الحالي`)
+        return
+      }
     }
-    if (type === 'count' && amount === before) { setError('الرصيد المطابق للجرد هو نفس الرصيد الحالي'); return }
 
     setSaving(true)
+    const nowIso = new Date().toISOString()
+    const dayStr = todayStr()
+    const batchId = `BATCH-${Date.now()}`
+    const cleanParty = party.trim()
+    const cleanNote = note.trim()
+    const typeLabel = MOVE_TYPES[type]?.label || type
+
     try {
-      if (type === 'count') {
-        await db.update('products', selected.id, { qty: amount })
-      } else {
-        const nextQty = before + dir * amount
-        if (nextQty < 0) {
-          setError(`الرصيد غير كافٍ (المتوفر ${fmtNum(before)} ${unitOf(selected)})`)
-          return
+      const savedRows = []
+
+      for (const item of itemsToSave) {
+        const freshProd = products.find((p) => p.id === item.productId)
+        const actualBefore = freshProd ? qtyOf(freshProd) : item.before
+        const actualAfter = computeNextQty(type, actualBefore, item.qty)
+        const signed = dir === 0 ? actualAfter - actualBefore : dir * item.qty
+        const diff = actualAfter - actualBefore
+
+        await db.update('products', item.productId, { qty: actualAfter })
+
+        const record = {
+          batchId,
+          productId: item.productId,
+          productName: item.productName,
+          barcode: item.barcode || '',
+          unit: item.unit,
+          type,
+          typeLabel,
+          qty: item.qty,
+          signed,
+          diff,
+          before: actualBefore,
+          after: actualAfter,
+          party: cleanParty,
+          note: cleanNote,
+          day: dayStr,
+          at: nowIso,
         }
-        await db.update('products', selected.id, { qty: nextQty })
+
+        const inserted = await db.insert('movements', record)
+        savedRows.push({
+          ...record,
+          id: inserted?.id || `${batchId}-${item.productId}`,
+        })
       }
-      const signed = dir === 0 ? amount - before : dir * amount
-      await db.insert('movements', {
-        productId: selected.id,
-        productName: selected.name,
-        barcode: selected.barcode || '',
-        unit: unitOf(selected),
+
+      if (savedRows.length === 1 && type === 'count') {
+        toast(`تم جرد ${savedRows[0].productName}: الرصيد الآن ${fmtNum(savedRows[0].after)}`)
+      } else if (savedRows.length === 1) {
+        toast(`${typeLabel} ${fmtNum(savedRows[0].qty)} ${savedRows[0].unit} — ${savedRows[0].productName}`)
+      } else {
+        toast(`تم حفظ عملية ${typeLabel} وتضم ${fmtNum(savedRows.length)} أصناف`)
+      }
+
+      const batchSummary = {
+        batchId,
         type,
-        typeLabel: MOVE_TYPES[type].label,
-        qty: amount,
-        signed,
-        before,
-        after,
-        note: note.trim(),
-        day: todayStr(),
-        at: new Date().toISOString(),
-      })
-      toast(
-        type === 'count'
-          ? `تم جرد ${selected.name}: الرصيد الآن ${fmtNum(amount)}`
-          : `${MOVE_TYPES[type].label} ${fmtNum(amount)} ${unitOf(selected)} — ${selected.name}`,
-      )
+        typeLabel,
+        party: cleanParty,
+        note: cleanNote,
+        day: dayStr,
+        at: nowIso,
+        items: savedRows,
+      }
+
       onClose?.()
+      if (savedRows.length > 1 && typeof onBatchSaved === 'function') {
+        onBatchSaved(batchSummary)
+      }
     } catch (e) {
       setError(e?.say || e?.message || 'تعذّر حفظ الحركة، حاول مرة أخرى')
     } finally {
@@ -144,14 +304,20 @@ export default function MovementModal({ open, onClose, products = [], presetType
       open={open}
       onClose={onClose}
       title="تسجيل حركة مخزون"
-      subtitle="الكمية تتحدّث تلقائياً في المنتج"
+      subtitle="يمكن إضافة أكثر من صنف في نفس العملية"
       footer={
         <button
           className="btn btn-primary w-full"
           onClick={save}
-          disabled={saving || !products.length || exceedsStock}
+          disabled={saving || !products.length || (draftItems.length === 0 && exceedsStock)}
         >
-          {saving ? 'جارٍ الحفظ…' : type === 'count' ? 'حفظ الجرد' : `تسجيل ${MOVE_TYPES[type].label}`}
+          {saving
+            ? 'جارٍ الحفظ…'
+            : itemsToSave.length > 1
+              ? `اعتماد وحفظ (${fmtNum(itemsToSave.length)} أصناف)`
+              : type === 'count'
+                ? 'حفظ الجرد'
+                : `تسجيل ${MOVE_TYPES[type].label}`}
         </button>
       }
     >
@@ -167,7 +333,7 @@ export default function MovementModal({ open, onClose, products = [], presetType
                 <button
                   key={t.key}
                   type="button"
-                  onClick={() => { setType(t.key); setQty(''); setError('') }}
+                  onClick={() => handleTypeChange(t.key)}
                   className={`flex flex-col items-center gap-1 rounded-2xl border py-2.5 text-[12.5px] font-semibold transition ${
                     active ? 'border-transparent text-white' : 'border-primary/12 text-primary/60 bg-white'
                   }`}
@@ -178,6 +344,27 @@ export default function MovementModal({ open, onClose, products = [], presetType
                 </button>
               )
             })}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label className="label">الجهة / المستلم (اختياري)</label>
+              <input
+                className="field"
+                placeholder="مثال: ورشة التركيب / عميل"
+                value={party}
+                onChange={(e) => setParty(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="label">ملاحظة العملية (اختياري)</label>
+              <input
+                className="field"
+                placeholder="مثال: سحب لمحطة / جرد رف"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </div>
           </div>
 
           {selected ? (
@@ -223,7 +410,7 @@ export default function MovementModal({ open, onClose, products = [], presetType
                   <ScanLine size={18} />
                 </button>
               </div>
-              <div className="max-h-52 overflow-y-auto rounded-2xl border border-primary/10 divide-y divide-primary/5">
+              <div className="max-h-48 overflow-y-auto rounded-2xl border border-primary/10 divide-y divide-primary/5">
                 {filtered.length === 0 ? (
                   <p className="p-4 text-center text-[13px] text-primary/45">لا يوجد منتج بهذا الاسم</p>
                 ) : (
@@ -265,39 +452,59 @@ export default function MovementModal({ open, onClose, products = [], presetType
               />
             </div>
             {type !== 'count' && (
-              <div className="mt-2 flex gap-1.5 flex-wrap">
-                {[1, 5, 10, 25, 50].map((n) => (
+              <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex gap-1.5 flex-wrap">
+                  {[1, 5, 10, 25, 50].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => { setQty(String(parseNum(qty) + n)); setError('') }}
+                      className="btn btn-ghost !min-h-0 !py-1 !px-2.5 !text-[12px]"
+                    >
+                      +{n}
+                    </button>
+                  ))}
                   <button
-                    key={n}
                     type="button"
-                    onClick={() => { setQty(String(parseNum(qty) + n)); setError('') }}
+                    onClick={() => { setQty(''); setError('') }}
                     className="btn btn-ghost !min-h-0 !py-1 !px-2.5 !text-[12px]"
                   >
-                    +{n}
+                    مسح
                   </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => { setQty(''); setError('') }}
-                  className="btn btn-ghost !min-h-0 !py-1 !px-2.5 !text-[12px]"
-                >
-                  مسح
-                </button>
+                </div>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={handleAddItemToBatch}
+              className="btn btn-ghost w-full mt-2.5 !min-h-0 !py-2 !text-[12.5px] border-dashed border-primary/25"
+            >
+              <Plus size={15} />
+              <span>إضافة هذا الصنف إلى قائمة العملية</span>
+            </button>
           </div>
 
           {selected && qty.trim() !== '' && (
             <div className="rounded-2xl bg-primary/[0.05] px-3.5 py-3 flex items-center justify-between">
               <div className="flex items-center gap-2 text-primary/60 text-[12.5px]">
                 <ActiveIcon size={15} />
-                الرصيد بعد الحركة
+                {type === 'count' ? 'الفارق بعد الجرد' : 'الرصيد بعد الحركة'}
               </div>
               <div
                 className="num font-display font-extrabold text-lg"
                 style={{ color: after < 0 ? '#b3261e' : lowStockWarning ? '#b4622a' : '#0f4c43' }}
               >
-                {fmtNum(after)} <span className="text-[11px] font-medium text-primary/45">{unitOf(selected)}</span>
+                {type === 'count' ? (
+                  <>
+                    {after - before > 0 ? '+' : ''}
+                    {fmtNum(after - before)} <span className="text-[11px] font-medium text-primary/45">{unitOf(selected)}</span>
+                  </>
+                ) : (
+                  <>
+                    {fmtNum(after)} <span className="text-[11px] font-medium text-primary/45">{unitOf(selected)}</span>
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -314,17 +521,53 @@ export default function MovementModal({ open, onClose, products = [], presetType
             </div>
           ) : null}
 
-          <div>
-            <label className="label">ملاحظة (اختياري)</label>
-            <input
-              className="field"
-              placeholder="مثال: استلام من المورد / صرف للقسم"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-            />
-          </div>
+          {draftItems.length > 0 ? (
+            <div className="rounded-2xl border border-primary/12 bg-white/80 p-3 space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold text-primary">
+                <span className="flex items-center gap-1.5">
+                  <Layers size={14} /> الأصناف المضافة للعملية ({fmtNum(draftItems.length)})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDraftItems([])}
+                  className="text-[11px] text-[#b3261e] hover:underline"
+                >
+                  تفريغ القائمة
+                </button>
+              </div>
+              <div className="divide-y divide-primary/8 max-h-44 overflow-y-auto">
+                {draftItems.map((row) => (
+                  <div key={row.productId} className="py-2 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-primary truncate">{row.productName}</p>
+                      <p className="text-[11px] text-primary/50 num">
+                        الكمية: <strong>{fmtNum(row.qty)}</strong> {row.unit} ·{' '}
+                        {type === 'count' ? (
+                          <>
+                            الفارق: <strong>{row.diff > 0 ? `+${fmtNum(row.diff)}` : fmtNum(row.diff)}</strong>
+                          </>
+                        ) : (
+                          <>
+                            الرصيد بعد: <strong>{fmtNum(row.after)}</strong>
+                          </>
+                        )}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveDraftItem(row.productId)}
+                      aria-label="حذف الصنف"
+                      className="w-7 h-7 rounded-lg grid place-items-center text-[#b3261e] hover:bg-[#b3261e]/10 shrink-0"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
-          {exceedsStock ? (
+          {exceedsStock && draftItems.length === 0 ? (
             <p className="text-[12.5px] font-semibold text-[#b3261e] bg-[#b3261e]/8 rounded-xl px-3 py-2">
               الرصيد المتاح {fmtNum(before)} {unitOf(selected)} فقط — لا يمكن سحب أو خصم {fmtNum(amount)} {unitOf(selected)}.
             </p>
