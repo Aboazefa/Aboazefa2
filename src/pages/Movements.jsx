@@ -35,18 +35,192 @@ function moveLine(m, doc) {
   const party = String(m.party || doc?.party || '').trim()
   const docNo = String(m.docNo || doc?.docNo || '').trim()
 
+  if (party) parts.push(`الجهة: ${party}`)
   if (note) {
     parts.push(note)
-  } else if (m.type === 'issue' || (m.docId && dirOf(m.type) === -1)) {
-    parts.push(`صرف إلى ${party || 'قسم الصيانة'}`)
-  } else if (m.type === 'return') {
-    parts.push(`إرجاع من التركيب${party ? ` — ${party}` : ''}`)
+  } else if (!party && (m.type === 'issue' || (m.docId && dirOf(m.type) === -1))) {
+    parts.push('صرف إلى قسم الصيانة')
+  } else if (!party && m.type === 'return') {
+    parts.push('إرجاع من التركيب')
   }
   if (docNo && !parts.join(' ').includes(docNo)) parts.push(`فاتورة ${docNo}`)
   return parts.join(' · ')
 }
 
-function MovementDetailsModal({ movement, doc, onClose, onRequestUndo }) {
+function BatchMovementPdfModal({ batch, onClose }) {
+  const printRef = useRef(null)
+  const [downloading, setDownloading] = useState(false)
+  const [bannerOk, setBannerOk] = useState(true)
+
+  if (!batch || !Array.isArray(batch.items) || batch.items.length === 0) return null
+
+  const isCount = batch.type === 'count'
+  const t = MOVE_TYPES[batch.type] || MOVE_TYPES.out
+  const rawDate = batch.at || new Date().toISOString()
+
+  async function handleDownloadBatchPdf() {
+    if (!printRef.current || downloading) return
+    setDownloading(true)
+    try {
+      const pdfBlob = await createPdfBlobFromElement(printRef.current)
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onloadend = () => resolve(String(reader.result || ''))
+        reader.onerror = () => reject(new Error('تعذّر قراءة ملف PDF'))
+        reader.readAsDataURL(pdfBlob)
+      })
+
+      const safeDay = String(batch.day || todayStr()).replace(/[^\d-]+/g, '')
+      const fileName = `عملية-${batch.typeLabel || 'مخزون'}_${batch.items.length}-أصناف_${safeDay}.pdf`
+      const a = document.createElement('a')
+      a.href = dataUrl
+      a.download = fileName
+      a.rel = 'noopener'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+
+      toast('تم تنزيل ملف PDF الموحّد للعملية')
+    } catch (e) {
+      toast(e?.message || e?.say || 'تعذّر إنشاء ملف PDF', 'error')
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs grid place-items-center p-4 overflow-y-auto"
+      onClick={onClose}
+    >
+      <div
+        className="card w-full max-w-2xl p-5 text-primary rise my-auto space-y-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 pb-3 border-b border-primary/10">
+          <div>
+            <h2 className="font-display font-bold text-[16px]">
+              تقرير عملية {batch.typeLabel || 'مخزون'} ({fmtNum(batch.items.length)} أصناف)
+            </h2>
+            <p className="text-xs text-primary/55 mt-0.5">
+              ملف PDF موحّد لجميع الأصناف المسجّلة في هذه العملية
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="إغلاق"
+            onClick={onClose}
+            className="w-8 h-8 rounded-lg grid place-items-center text-primary/60 hover:bg-primary/8 shrink-0"
+          >
+            <X size={17} />
+          </button>
+        </div>
+
+        <div ref={printRef} className="bg-white rounded-2xl p-4 border border-primary/10 space-y-3.5">
+          {bannerOk ? (
+            <div className="w-full overflow-hidden rounded-xl border border-primary/10">
+              <img
+                src={BANNER_SRC}
+                alt="Clean Water"
+                className="w-full h-14 object-cover block"
+                onError={() => setBannerOk(false)}
+              />
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/10 pb-2.5">
+            <div>
+              <p className="font-display font-extrabold text-[15px] text-primary">
+                بيان عملية {batch.typeLabel || 'مخزون'} متعددة الأصناف
+              </p>
+              <p className="text-xs font-semibold mt-0.5" style={{ color: t.color }}>
+                عدد الأصناف: {fmtNum(batch.items.length)}
+              </p>
+            </div>
+            <div className="text-xs text-primary/65 num">
+              {`${fmtDate(rawDate)} · ${fmtTime(rawDate)}`}
+            </div>
+          </div>
+
+          {(batch.party || batch.note) ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              {batch.party ? (
+                <div className="rounded-xl border border-primary/10 px-3 py-2 bg-white">
+                  <span className="text-primary/55">الجهة / المستلم: </span>
+                  <strong className="text-primary">{batch.party}</strong>
+                </div>
+              ) : null}
+              {batch.note ? (
+                <div className="rounded-xl border border-primary/10 px-3 py-2 bg-white">
+                  <span className="text-primary/55">ملاحظات: </span>
+                  <strong className="text-primary">{batch.note}</strong>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="overflow-x-auto rounded-xl border border-primary/12">
+            <table className="w-full text-xs text-right border-collapse">
+              <thead>
+                <tr className="bg-primary/6 text-primary border-b border-primary/12">
+                  <th className="py-2 px-2.5 font-bold">#</th>
+                  <th className="py-2 px-2.5 font-bold">الصنف</th>
+                  <th className="py-2 px-2.5 font-bold">الكمية</th>
+                  <th className="py-2 px-2.5 font-bold">الرصيد قبل</th>
+                  <th className="py-2 px-2.5 font-bold">{isCount ? 'الفارق' : 'الرصيد بعد'}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-primary/8">
+                {batch.items.map((item, idx) => {
+                  const beforeVal = num(item.before)
+                  const afterVal = num(item.after)
+                  const diffVal = item.diff !== undefined ? num(item.diff) : afterVal - beforeVal
+                  return (
+                    <tr key={item.id || `${item.productId}-${idx}`} className="bg-white">
+                      <td className="py-2 px-2.5 num text-primary/60">{idx + 1}</td>
+                      <td className="py-2 px-2.5 font-semibold text-primary">{item.productName || 'منتج'}</td>
+                      <td className="py-2 px-2.5 num font-bold" style={{ color: t.color }}>
+                        {fmtNum(item.qty)} <span className="text-[10.5px] font-normal text-primary/50">{item.unit || ''}</span>
+                      </td>
+                      <td className="py-2 px-2.5 num text-primary/75">{fmtNum(beforeVal)}</td>
+                      <td className="py-2 px-2.5 num font-bold text-primary">
+                        {isCount ? (
+                          <span style={{ color: diffVal > 0 ? '#1f7a5c' : diffVal < 0 ? '#b3261e' : '#0f4c43' }}>
+                            {diffVal > 0 ? `+${fmtNum(diffVal)}` : fmtNum(diffVal)}
+                          </span>
+                        ) : (
+                          fmtNum(afterVal)
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-primary/10 flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={handleDownloadBatchPdf}
+            disabled={downloading}
+            className="btn text-xs text-white"
+            style={{ backgroundColor: '#1f7a5c' }}
+          >
+            {downloading ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+            <span>تنزيل PDF موحّد</span>
+          </button>
+          <button type="button" onClick={onClose} className="btn btn-primary text-xs" disabled={downloading}>
+            إغلاق
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function MovementDetailsModal({ movement, doc, batchMoves = [], onClose, onRequestUndo, onOpenBatch }) {
   const printRef = useRef(null)
   const [downloading, setDownloading] = useState(false)
   const [bannerOk, setBannerOk] = useState(true)
@@ -60,6 +234,7 @@ function MovementDetailsModal({ movement, doc, onClose, onRequestUndo }) {
   const party = String(movement.party || doc?.party || '').trim()
   const docNo = String(movement.docNo || doc?.docNo || '').trim()
   const note = String(movement.note || '').trim()
+  const hasSiblingBatch = movement.batchId && batchMoves.length > 1
 
   async function handleDownloadPdf() {
     if (!printRef.current || downloading) return
@@ -212,6 +387,30 @@ function MovementDetailsModal({ movement, doc, onClose, onRequestUndo }) {
           </div>
         </div>
 
+        {hasSiblingBatch ? (
+          <button
+            type="button"
+            onClick={() => {
+              const b = {
+                batchId: movement.batchId,
+                type: movement.type,
+                typeLabel: movement.typeLabel || t.label || movement.type,
+                party,
+                note,
+                day: movement.day || todayStr(),
+                at: rawDate,
+                items: batchMoves,
+              }
+              onClose()
+              onOpenBatch?.(b)
+            }}
+            className="btn btn-ghost w-full text-xs border-primary/20"
+          >
+            <Layers size={14} />
+            <span>عرض وتصدير PDF الموحّد للعملية ({fmtNum(batchMoves.length)} أصناف)</span>
+          </button>
+        ) : null}
+
         <div className="pt-2 border-t border-primary/10 flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
@@ -255,6 +454,7 @@ export default function Movements() {
   const [range, setRange] = useState('today')
   const [modal, setModal] = useState({ open: false, type: 'in' })
   const [selectedMove, setSelectedMove] = useState(null)
+  const [activeBatch, setActiveBatch] = useState(null)
   const [undoTarget, setUndoTarget] = useState(null)
   const [undoing, setUndoing] = useState(false)
   const [sum, setSum] = useState({ inQty: 0, outQty: 0, count: 0 })
@@ -279,6 +479,16 @@ export default function Movements() {
     }
     return map
   }, [docs])
+
+  const batchGroupsMap = useMemo(() => {
+    const map = new Map()
+    for (const m of moves || []) {
+      if (!m?.batchId) continue
+      if (!map.has(m.batchId)) map.set(m.batchId, [])
+      map.get(m.batchId).push(m)
+    }
+    return map
+  }, [moves])
 
   useEffect(() => {
     let alive = true
@@ -416,6 +626,7 @@ export default function Movements() {
                   const Icon = ICONS[m.type] || ArrowDownLeft
                   const sign = dirOf(m.type) === 1 ? '+' : dirOf(m.type) === -1 ? '−' : '='
                   const linkedDoc = docMap.get(m.docId) || docMap.get(String(m.docNo || ''))
+                  const siblingCount = m.batchId ? (batchGroupsMap.get(m.batchId)?.length || 0) : 0
                   return (
                     <div
                       key={m.id}
@@ -437,7 +648,14 @@ export default function Movements() {
                         <Icon size={16} />
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className="text-[13.5px] font-semibold text-primary truncate">{m.productName || 'منتج'}</p>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="text-[13.5px] font-semibold text-primary truncate">{m.productName || 'منتج'}</p>
+                          {siblingCount > 1 ? (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-primary/8 text-primary/70 shrink-0 num">
+                              {fmtNum(siblingCount)} أصناف
+                            </span>
+                          ) : null}
+                        </div>
                         <p className="text-[11px] text-primary/50 leading-snug break-words">
                           {moveLine(m, linkedDoc)}
                         </p>
@@ -475,8 +693,15 @@ export default function Movements() {
       <MovementDetailsModal
         movement={selectedMove}
         doc={selectedMove ? (docMap.get(selectedMove.docId) || docMap.get(String(selectedMove.docNo || ''))) : null}
+        batchMoves={selectedMove?.batchId ? (batchGroupsMap.get(selectedMove.batchId) || []) : []}
         onClose={() => setSelectedMove(null)}
         onRequestUndo={(m) => setUndoTarget(m)}
+        onOpenBatch={(b) => setActiveBatch(b)}
+      />
+
+      <BatchMovementPdfModal
+        batch={activeBatch}
+        onClose={() => setActiveBatch(null)}
       />
 
       <MovementModal
@@ -484,6 +709,7 @@ export default function Movements() {
         products={products}
         presetType={modal.type}
         onClose={() => setModal({ open: false, type: modal.type })}
+        onBatchSaved={(batchSummary) => setActiveBatch(batchSummary)}
       />
 
       <Confirm
@@ -493,10 +719,9 @@ export default function Movements() {
         title="التراجع عن الحركة"
         message={
           undoTarget
-            ? `سيُلغى تسجيل ${MOVE_TYPES[undoTarget.type]?.label || ''} ${fmtNum(undoTarget.qty)} ${undoTarget.unit || ''} لـ«${undoTarget.productName || ''}» ويعود الرصيد إلى ${fmtNum(undoTarget.before)}.`
+            ? `سيتم التراجع عن حركة (${MOVE_TYPES[undoTarget.type]?.label || undoTarget.type}) للصنف "${undoTarget.productName || 'منتج'}" بكمية ${fmtNum(undoTarget.qty)} ${undoTarget.unit || ''} وإعادة الرصيد كما كان.`
             : ''
         }
-        confirmLabel="تراجع"
         onCancel={() => setUndoTarget(null)}
         onConfirm={doUndo}
       />
