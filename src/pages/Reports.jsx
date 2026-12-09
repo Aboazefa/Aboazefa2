@@ -37,6 +37,15 @@ const PERIODS = [
   { key: 'all', label: 'الكل' },
 ]
 
+const MONTHLY_TYPE_FILTERS = [
+  { key: 'all', label: 'كل الحركات' },
+  { key: 'out', label: 'سحب / صادر' },
+  { key: 'in', label: 'وارد' },
+  { key: 'return', label: 'مرتجع' },
+  { key: 'issue', label: 'صرف صيانة' },
+  { key: 'count', label: 'جرد' },
+]
+
 const SETTINGS_ID = 'report-settings'
 
 function currentMonthStr() {
@@ -62,6 +71,7 @@ export default function Reports() {
   const [stockMode, setStockMode] = useState('daily') // 'daily' | 'monthly'
   const [pdfDay, setPdfDay] = useState(todayStr())
   const [pdfMonth, setPdfMonth] = useState(currentMonthStr())
+  const [monthlyType, setMonthlyType] = useState('all')
   const [busy, setBusy] = useState('')
   const [savingPdf, setSavingPdf] = useState(false)
   const [reportModal, setReportModal] = useState(null)
@@ -181,18 +191,29 @@ export default function Reports() {
         db.selectAll('products', {}, { max: 5000 }),
       ])
 
-      const rows = (allMoves || []).filter((r) => {
+      const monthRows = (allMoves || []).filter((r) => {
         const d = String(r.day || (r.at || r.createdAt || '').slice(0, 10) || '')
         return d >= start && d <= end
       })
+
+      const rows =
+        monthlyType === 'all'
+          ? monthRows
+          : monthRows.filter((r) => r.type === monthlyType)
+
+      const typeObj = MONTHLY_TYPE_FILTERS.find((f) => f.key === monthlyType)
+      const typeLabel = typeObj && monthlyType !== 'all' ? typeObj.label : ''
+      const fileSuffix = monthlyType !== 'all' ? `-${monthlyType}` : ''
 
       setReportModal(
         summarizeRows(rows, prods, {
           mode: 'monthly',
           day: ym,
-          fileBaseName: `جرد-شهري-${ym}`,
-          heading: `تقرير الجرد الشهري — شهر ${ym}`,
-          subLabel: `الفترة الشهرية: ${start} إلى ${end}`,
+          fileBaseName: `جرد-شهري-${ym}${fileSuffix}`,
+          heading: typeLabel
+            ? `تقرير الجرد الشهري (${typeLabel}) — شهر ${ym}`
+            : `تقرير الجرد الشهري — شهر ${ym}`,
+          subLabel: `الفترة الشهرية: ${start} إلى ${end}${typeLabel ? ` · النوع: ${typeLabel}` : ''}`,
         })
       )
     } catch (err) {
@@ -593,8 +614,29 @@ export default function Reports() {
                 <h3 className="font-display font-bold text-primary text-[15px]">الجرد الشهري PDF</h3>
               </div>
               <p className="mt-1 text-[12.5px] text-primary/55 leading-relaxed">
-                ملف PDF كامل لشهر محدد: الوارد والصادر والمرتجع والصرف وكل أرصدة المنتجات.
+                ملف PDF كامل لشهر محدد مع إمكانية التصفية حسب نوع الحركة وأرصدة المنتجات.
               </p>
+
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {MONTHLY_TYPE_FILTERS.map((f) => {
+                  const active = monthlyType === f.key
+                  return (
+                    <button
+                      key={f.key}
+                      type="button"
+                      onClick={() => setMonthlyType(f.key)}
+                      className={`rounded-xl px-2.5 py-1 text-xs font-semibold border transition ${
+                        active
+                          ? 'bg-primary text-white border-transparent'
+                          : 'bg-white/75 text-primary/70 border-primary/12 hover:bg-primary/6'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  )
+                })}
+              </div>
+
               <div className="mt-3 flex flex-col sm:flex-row gap-2">
                 <input
                   type="month"
