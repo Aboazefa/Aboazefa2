@@ -10,6 +10,8 @@ import {
   AlertTriangle,
   Download,
   X,
+  CalendarRange,
+  CalendarDays,
 } from 'lucide-react'
 import Chart from '../components/Chart'
 import { db } from '../lib/db'
@@ -37,11 +39,29 @@ const PERIODS = [
 
 const SETTINGS_ID = 'report-settings'
 
+function currentMonthStr() {
+  const t = todayStr()
+  return t && t.length >= 7 ? t.slice(0, 7) : new Date().toISOString().slice(0, 7)
+}
+
+function monthRangeOf(ym) {
+  const safe = /^\d{4}-\d{2}$/.test(String(ym || '')) ? String(ym) : currentMonthStr()
+  const [yStr, mStr] = safe.split('-')
+  const y = Number(yStr)
+  const m = Number(mStr)
+  const start = `${safe}-01`
+  const lastDay = new Date(y, m, 0).getDate()
+  const end = `${safe}-${String(lastDay).padStart(2, '0')}`
+  return { ym: safe, start, end }
+}
+
 export default function Reports() {
   const [period, setPeriod] = useState('today')
   const [kpi, setKpi] = useState({ inQty: 0, outQty: 0, retQty: 0, issueQty: 0, count: 0 })
   const [top, setTop] = useState([])
+  const [stockMode, setStockMode] = useState('daily') // 'daily' | 'monthly'
   const [pdfDay, setPdfDay] = useState(todayStr())
+  const [pdfMonth, setPdfMonth] = useState(currentMonthStr())
   const [busy, setBusy] = useState('')
   const [savingPdf, setSavingPdf] = useState(false)
   const [reportModal, setReportModal] = useState(null)
@@ -73,7 +93,7 @@ export default function Reports() {
         field: 'qty',
         filters: { ...filters, type: 'out' },
         order: '-value',
-        limit: 6,
+        limit: 8,
       }),
     ])
       .then(([i, o, r, s, c, g]) => {
@@ -98,6 +118,36 @@ export default function Reports() {
     return () => { alive = false }
   }, [])
 
+  function summarizeRows(rows, prods, meta) {
+    const ins = rows.filter((r) => r.type === 'in')
+    const outs = rows.filter((r) => r.type === 'out')
+    const rets = rows.filter((r) => r.type === 'return')
+    const issues = rows.filter((r) => r.type === 'issue')
+    const counts = rows.filter((r) => r.type === 'count')
+
+    const sumIn = ins.reduce((a, r) => a + (Number(r.qty) || 0), 0)
+    const sumOut = outs.reduce((a, r) => a + (Number(r.qty) || 0), 0)
+    const sumRet = rets.reduce((a, r) => a + (Number(r.qty) || 0), 0)
+    const sumIssue = issues.reduce((a, r) => a + (Number(r.qty) || 0), 0)
+    const net = sumIn + sumRet - sumOut - sumIssue
+
+    return {
+      ...meta,
+      rows,
+      prods,
+      ins,
+      outs,
+      rets,
+      issues,
+      counts,
+      sumIn,
+      sumOut,
+      sumRet,
+      sumIssue,
+      net,
+    }
+  }
+
   async function onDailyPdf() {
     setBusy('pdf')
     try {
@@ -106,35 +156,47 @@ export default function Reports() {
         db.selectAll('products', {}, { max: 5000 }),
       ])
 
-      const ins = rows.filter((r) => r.type === 'in')
-      const outs = rows.filter((r) => r.type === 'out')
-      const rets = rows.filter((r) => r.type === 'return')
-      const issues = rows.filter((r) => r.type === 'issue')
-      const counts = rows.filter((r) => r.type === 'count')
-
-      const sumIn = ins.reduce((a, r) => a + (Number(r.qty) || 0), 0)
-      const sumOut = outs.reduce((a, r) => a + (Number(r.qty) || 0), 0)
-      const sumRet = rets.reduce((a, r) => a + (Number(r.qty) || 0), 0)
-      const sumIssue = issues.reduce((a, r) => a + (Number(r.qty) || 0), 0)
-      const net = sumIn + sumRet - sumOut - sumIssue
-
-      setReportModal({
-        day: pdfDay,
-        rows,
-        prods,
-        ins,
-        outs,
-        rets,
-        issues,
-        counts,
-        sumIn,
-        sumOut,
-        sumRet,
-        sumIssue,
-        net,
-      })
+      setReportModal(
+        summarizeRows(rows, prods, {
+          mode: 'daily',
+          day: pdfDay,
+          fileBaseName: `جرد-${pdfDay}`,
+          heading: `تقرير الجرد اليومي — ${fmtDate(pdfDay + 'T00:00:00')}`,
+          subLabel: `التاريخ: ${fmtDate(pdfDay + 'T00:00:00')} (${pdfDay})`,
+        })
+      )
     } catch (err) {
       toast(err?.message || 'تعذّر تجهيز التقرير', 'error')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function onMonthlyPdf() {
+    setBusy('mpdf')
+    try {
+      const { ym, start, end } = monthRangeOf(pdfMonth)
+      const [allMoves, prods] = await Promise.all([
+        db.selectAll('movements', {}, { max: 10000 }),
+        db.selectAll('products', {}, { max: 5000 }),
+      ])
+
+      const rows = (allMoves || []).filter((r) => {
+        const d = String(r.day || (r.at || r.createdAt || '').slice(0, 10) || '')
+        return d >= start && d <= end
+      })
+
+      setReportModal(
+        summarizeRows(rows, prods, {
+          mode: 'monthly',
+          day: ym,
+          fileBaseName: `جرد-شهري-${ym}`,
+          heading: `تقرير الجرد الشهري — شهر ${ym}`,
+          subLabel: `الفترة الشهرية: ${start} إلى ${end}`,
+        })
+      )
+    } catch (err) {
+      toast(err?.message || 'تعذّر تجهيز الجرد الشهري', 'error')
     } finally {
       setBusy('')
     }
@@ -143,7 +205,7 @@ export default function Reports() {
   async function handleDownloadPdf() {
     if (!reportRef.current || !reportModal || savingPdf) return
     setSavingPdf(true)
-    const fileName = `جرد-${reportModal.day}.pdf`
+    const fileName = `${reportModal.fileBaseName || `جرد-${reportModal.day}`}.pdf`
     try {
       const pdfBlob = await createPdfBlobFromElement(reportRef.current)
 
@@ -376,14 +438,21 @@ export default function Reports() {
     }
   }
 
+  const inVal = Number(kpi.inQty) || 0
+  const outVal = Number(kpi.outQty) || 0
+  const ioTotal = inVal + outVal
+  const inPct = ioTotal > 0 ? Math.round((inVal / ioTotal) * 100) : 0
+  const outPct = ioTotal > 0 ? Math.max(0, 100 - inPct) : 0
+  const maxTopVal = Math.max(1, ...top.map((t) => Number(t.value) || 0))
+
   const donut = useMemo(
     () => ({
       kind: 'donut',
       labels: ['وارد', 'صادر'],
-      series: [{ name: 'الكمية', data: [Number(kpi.inQty) || 0, Number(kpi.outQty) || 0], color: '#0f4c43' }],
+      series: [{ name: 'الكمية', data: [inVal, outVal], color: '#0f4c43' }],
       options: { title: 'الوارد مقابل الصادر' },
     }),
-    [kpi],
+    [inVal, outVal],
   )
 
   const bar = useMemo(
@@ -446,37 +515,130 @@ export default function Reports() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-        <div className="card p-3">
+        <div className="card p-3.5 space-y-3">
           <Chart spec={donut} />
+          <div className="grid grid-cols-2 gap-2 pt-2 border-t border-primary/10 text-xs">
+            <div className="rounded-xl bg-[#1f7a5c]/10 border border-[#1f7a5c]/20 p-2.5">
+              <p className="text-[#1f7a5c] font-bold">الوارد ({fmtNum(inPct)}%)</p>
+              <p className="num font-display font-extrabold text-base text-primary mt-0.5">{fmtNum(inVal)}</p>
+            </div>
+            <div className="rounded-xl bg-[#b4622a]/10 border border-[#b4622a]/20 p-2.5">
+              <p className="text-[#b4622a] font-bold">الصادر ({fmtNum(outPct)}%)</p>
+              <p className="num font-display font-extrabold text-base text-primary mt-0.5">{fmtNum(outVal)}</p>
+            </div>
+          </div>
         </div>
-        <div className="card p-3">
-          {top.length ? <Chart spec={bar} /> : <p className="py-12 text-center text-[12.5px] text-primary/40">لا سحب في هذه الفترة</p>}
+
+        <div className="card p-3.5 space-y-3">
+          {top.length ? (
+            <>
+              <Chart spec={bar} />
+              <div className="space-y-2 pt-2 border-t border-primary/10">
+                <p className="text-xs font-bold text-primary/75">تفاصيل أكثر المنتجات سحباً</p>
+                {top.map((item, idx) => {
+                  const val = Number(item.value) || 0
+                  const pct = Math.max(6, Math.round((val / maxTopVal) * 100))
+                  return (
+                    <div key={`${item.key || 'item'}-${idx}`} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-primary break-words">
+                          {idx + 1}. {item.key || '—'}
+                        </span>
+                        <span className="num font-bold text-[#b4622a] shrink-0">{fmtNum(val)}</span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-primary/8 overflow-hidden">
+                        <div
+                          className="h-full rounded-full"
+                          style={{ width: `${pct}%`, backgroundColor: '#b4622a' }}
+                        />
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          ) : (
+            <p className="py-12 text-center text-[12.5px] text-primary/40">لا سحب في هذه الفترة</p>
+          )}
         </div>
       </div>
 
-      <div className="card p-4">
-        <div className="flex items-center gap-2">
-          <FileText size={16} className="text-primary/60" />
-          <h3 className="font-display font-bold text-primary text-[15px]">الجرد اليومي PDF</h3>
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="seg">
+            <button
+              type="button"
+              onClick={() => setStockMode('monthly')}
+              className={`seg-btn flex items-center gap-1.5 ${stockMode === 'monthly' ? 'seg-btn-on' : ''}`}
+            >
+              <CalendarRange size={14} />
+              <span>جرد شهري</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStockMode('daily')}
+              className={`seg-btn flex items-center gap-1.5 ${stockMode === 'daily' ? 'seg-btn-on' : ''}`}
+            >
+              <CalendarDays size={14} />
+              <span>الجرد اليومي</span>
+            </button>
+          </div>
         </div>
-        <p className="mt-1 text-[12.5px] text-primary/55 leading-relaxed">
-          ملف PDF كامل ليوم واحد: الوارد والصادر والجرد وكل الأرصدة.
-        </p>
-        <div className="mt-3 flex flex-col sm:flex-row gap-2">
-          <input
-            type="date"
-            className="field num sm:max-w-[190px]"
-            value={pdfDay}
-            onChange={(e) => setPdfDay(e.target.value || todayStr())}
-          />
-          <button type="button" className="btn btn-primary flex-1" onClick={onDailyPdf} disabled={busy === 'pdf'}>
-            {busy === 'pdf' ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}
-            تجهيز تقرير {pdfDay === todayStr() ? 'اليوم' : fmtDate(pdfDay + 'T00:00:00')}
-          </button>
-          <button type="button" className="btn btn-ghost flex-1" onClick={onExcel} disabled={busy === 'xlsx'}>
-            {busy === 'xlsx' ? <Loader2 size={16} className="animate-spin" /> : <FileSpreadsheet size={16} />}
-            تصدير إكسل
-          </button>
+
+        <div className="card p-4">
+          {stockMode === 'monthly' ? (
+            <>
+              <div className="flex items-center gap-2">
+                <CalendarRange size={16} className="text-primary/60" />
+                <h3 className="font-display font-bold text-primary text-[15px]">الجرد الشهري PDF</h3>
+              </div>
+              <p className="mt-1 text-[12.5px] text-primary/55 leading-relaxed">
+                ملف PDF كامل لشهر محدد: الوارد والصادر والمرتجع والصرف وكل أرصدة المنتجات.
+              </p>
+              <div className="mt-3 flex flex-col sm:flex-row gap-2">
+                <input
+                  type="month"
+                  className="field num sm:max-w-[190px]"
+                  value={pdfMonth}
+                  onChange={(e) => setPdfMonth(e.target.value || currentMonthStr())}
+                />
+                <button type="button" className="btn btn-primary flex-1" onClick={onMonthlyPdf} disabled={busy === 'mpdf'}>
+                  {busy === 'mpdf' ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}
+                  تجهيز جرد شهر {pdfMonth}
+                </button>
+                <button type="button" className="btn btn-ghost flex-1" onClick={onExcel} disabled={busy === 'xlsx'}>
+                  {busy === 'xlsx' ? <Loader2 size={16} className="animate-spin" /> : <FileSpreadsheet size={16} />}
+                  تصدير إكسل
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-2">
+                <FileText size={16} className="text-primary/60" />
+                <h3 className="font-display font-bold text-primary text-[15px]">الجرد اليومي PDF</h3>
+              </div>
+              <p className="mt-1 text-[12.5px] text-primary/55 leading-relaxed">
+                ملف PDF كامل ليوم واحد: الوارد والصادر والجرد وكل الأرصدة.
+              </p>
+              <div className="mt-3 flex flex-col sm:flex-row gap-2">
+                <input
+                  type="date"
+                  className="field num sm:max-w-[190px]"
+                  value={pdfDay}
+                  onChange={(e) => setPdfDay(e.target.value || todayStr())}
+                />
+                <button type="button" className="btn btn-primary flex-1" onClick={onDailyPdf} disabled={busy === 'pdf'}>
+                  {busy === 'pdf' ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}
+                  تجهيز تقرير {pdfDay === todayStr() ? 'اليوم' : fmtDate(pdfDay + 'T00:00:00')}
+                </button>
+                <button type="button" className="btn btn-ghost flex-1" onClick={onExcel} disabled={busy === 'xlsx'}>
+                  {busy === 'xlsx' ? <Loader2 size={16} className="animate-spin" /> : <FileSpreadsheet size={16} />}
+                  تصدير إكسل
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -553,7 +715,7 @@ export default function Reports() {
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-primary/10 shrink-0">
               <div>
                 <h3 className="font-display font-bold text-[16px]">
-                  معاينة الجرد اليومي — {fmtDate(reportModal.day + 'T00:00:00')}
+                  معاينة {reportModal.mode === 'monthly' ? `الجرد الشهري (${reportModal.day})` : `الجرد اليومي — ${fmtDate(reportModal.day + 'T00:00:00')}`}
                 </h3>
                 <p className="text-[11.5px] text-primary/50">
                   {fmtNum(reportModal.rows.length)} حركة · {fmtNum(reportModal.prods.length)} صنف
@@ -574,10 +736,10 @@ export default function Reports() {
                 <div className="border-b border-gray-200 pb-2.5 flex items-center justify-between gap-2">
                   <div>
                     <h4 className="font-display font-extrabold text-[17px] text-[#0f4c43]">
-                      تقرير الجرد اليومي — رفّ المخزون
+                      {reportModal.heading || 'تقرير الجرد — رفّ المخزون'}
                     </h4>
                     <p className="text-xs text-gray-500 mt-0.5">
-                      التاريخ: {fmtDate(reportModal.day + 'T00:00:00')} ({reportModal.day})
+                      {reportModal.subLabel || ''}
                     </p>
                   </div>
                   <div className="text-left text-xs text-gray-600 num">
@@ -606,10 +768,10 @@ export default function Reports() {
 
                 <div>
                   <h5 className="font-bold text-xs text-[#0f4c43] mb-1.5">
-                    حركات اليوم ({fmtNum(reportModal.rows.length)})
+                    حركات الفترة ({fmtNum(reportModal.rows.length)})
                   </h5>
                   {reportModal.rows.length === 0 ? (
-                    <p className="text-xs text-gray-400 py-2">لا توجد حركات مسجّلة في هذا اليوم.</p>
+                    <p className="text-xs text-gray-400 py-2">لا توجد حركات مسجّلة في هذه الفترة.</p>
                   ) : (
                     <div className="divide-y divide-gray-100 border border-gray-200 rounded-lg overflow-hidden text-xs">
                       {reportModal.rows.map((r, idx) => (
@@ -620,7 +782,7 @@ export default function Reports() {
                               <span className="text-[#0f4c43]">{MOVE_TYPES[r.type]?.label || r.type || 'حركة'}</span>
                             </p>
                             <p className="text-[10.5px] text-gray-500 truncate">
-                              {fmtTime(r.at || r.createdAt)}
+                              {r.day ? `${r.day} · ` : ''}{fmtTime(r.at || r.createdAt)}
                               {r.note ? ` · ${r.note}` : ''}
                             </p>
                           </div>
