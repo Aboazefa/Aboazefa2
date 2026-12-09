@@ -1,4 +1,6 @@
 import { openBarcodeCamera, isSupported as cameraSupported } from './_vision-loader'
+import { BrowserMultiFormatReader } from '@zxing/browser'
+import { DecodeHintType, BarcodeFormat } from '@zxing/library'
 
 const RESCAN_COOLDOWN_MS = 1000
 
@@ -50,7 +52,7 @@ function makeEmitter() {
     onResult(fn) { callback = fn },
     fire(value, format) {
       const normalized = String(value ?? '').trim()
-      if (!normalized || normalized.length < 3) return
+      if (!normalized) return
       const now = Date.now()
       const last = lastFired.get(normalized) || 0
       if (now - last < RESCAN_COOLDOWN_MS) return
@@ -60,208 +62,32 @@ function makeEmitter() {
   }
 }
 
-// ─────────────────────────────────────────────
-// Code 128 local decoder (no internet / no CDN)
-// ─────────────────────────────────────────────
-const CODE128_PATTERNS = [
-  [2,1,2,2,2,2], [2,2,2,1,2,2], [2,2,2,2,2,1], [1,2,1,2,2,3], [1,2,1,3,2,2], [1,3,1,2,2,2],
-  [1,2,2,2,1,3], [1,2,2,3,1,2], [1,3,2,2,1,2], [2,2,1,2,1,3], [2,2,1,3,1,2], [2,3,1,2,1,2],
-  [1,1,2,2,3,2], [1,2,2,1,3,2], [1,2,2,2,3,1], [1,1,3,2,2,2], [1,2,3,1,2,2], [1,2,3,2,2,1],
-  [2,2,3,2,1,1], [2,2,1,1,3,2], [2,2,1,2,3,1], [2,1,3,2,1,2], [2,2,3,1,1,2], [3,1,2,1,3,1],
-  [3,1,1,2,2,2], [3,2,1,1,2,2], [3,2,1,2,2,1], [3,1,2,2,1,2], [3,2,2,1,1,2], [3,2,2,2,1,1],
-  [2,1,2,1,2,3], [2,1,2,3,2,1], [2,3,2,1,2,1], [1,1,1,3,2,3], [1,3,1,1,2,3], [1,3,1,3,2,1],
-  [1,1,2,3,1,3], [1,3,2,1,1,3], [1,3,2,3,1,1], [2,1,1,3,1,3], [2,3,1,1,1,3], [2,3,1,3,1,1],
-  [1,1,2,1,3,3], [1,1,2,3,3,1], [1,3,2,1,3,1], [1,1,3,1,2,3], [1,1,3,3,2,1], [1,3,3,1,2,1],
-  [3,1,3,1,2,1], [2,1,1,3,3,1], [2,3,1,1,3,1], [2,1,3,1,1,3], [2,1,3,3,1,1], [2,1,3,1,3,1],
-  [3,1,1,1,2,3], [3,1,1,3,2,1], [3,3,1,1,2,1], [3,1,2,1,1,3], [3,1,2,3,1,1], [3,3,2,1,1,1],
-  [3,1,4,1,1,1], [2,2,1,4,1,1], [4,3,1,1,1,1], [1,1,1,2,2,4], [1,1,1,4,2,2], [1,2,1,1,2,4],
-  [1,2,1,4,2,1], [1,4,1,1,2,2], [1,4,1,2,2,1], [1,1,2,2,1,4], [1,1,2,4,1,2], [1,2,2,1,1,4],
-  [1,2,2,4,1,1], [1,4,2,1,1,2], [1,4,2,2,1,1], [2,4,1,2,1,1], [2,2,1,1,1,4], [4,1,3,1,1,1],
-  [2,4,1,1,1,2], [1,3,4,1,1,1], [1,1,1,2,4,2], [1,2,1,1,4,2], [1,2,1,2,4,1], [1,1,4,2,1,2],
-  [1,2,4,1,1,2], [1,2,4,2,1,1], [4,1,1,2,1,2], [4,2,1,1,1,2], [4,2,1,2,1,1], [2,1,2,1,4,1],
-  [2,1,4,1,2,1], [4,1,2,1,2,1], [1,1,1,1,4,3], [1,1,1,3,4,1], [1,3,1,1,4,1], [1,1,4,1,1,3],
-  [1,1,4,3,1,1], [4,1,1,1,1,3], [4,1,1,3,1,1], [1,1,3,1,4,1], [1,1,4,1,3,1], [3,1,1,1,4,1],
-  [4,1,1,1,3,1], [2,1,1,4,1,2], [2,1,1,2,1,4], [2,1,1,2,3,2], [2,3,3,1,1,1,2],
-]
+function buildZxingHints(formats) {
+  const hints = new Map()
+  hints.set(DecodeHintType.TRY_HARDER, true)
 
-function code128ValueToChar(val, charset) {
-  if (val < 0 || val > 102) return ''
-  if (charset === 'C') {
-    return val < 10 ? '0' + val : String(val)
-  }
-  if (charset === 'A') {
-    if (val >= 0 && val <= 63) return String.fromCharCode(val + 32)
-    if (val >= 64 && val <= 95) return String.fromCharCode(val - 64)
-    return ''
-  }
-  if (val >= 0 && val <= 95) return String.fromCharCode(val + 32)
-  return ''
-}
-
-function matchCode128Symbol(bars, unitPx, patternList = CODE128_PATTERNS) {
-  let bestIdx = -1
-  let bestErr = Infinity
-  const len = bars.length
-  for (let i = 0; i < patternList.length; i++) {
-    const pat = patternList[i]
-    if (pat.length !== len) continue
-    let err = 0
-    for (let j = 0; j < len; j++) {
-      const diff = bars[j] - pat[j] * unitPx
-      err += diff * diff
-    }
-    if (err < bestErr) {
-      bestErr = err
-      bestIdx = i
-    }
-  }
-  return { index: bestIdx, err: bestErr }
-}
-
-function decodeCode128FromRow(grayRow, width) {
-  let minV = 255
-  let maxV = 0
-  for (let x = 0; x < width; x++) {
-    const v = grayRow[x]
-    if (v < minV) minV = v
-    if (v > maxV) maxV = v
-  }
-  if (maxV - minV < 55) return null
-  const threshold = (minV + maxV) / 2
-
-  const runs = []
-  let cur = grayRow[0] < threshold ? 1 : 0
-  let len = 1
-  for (let x = 1; x < width; x++) {
-    const bit = grayRow[x] < threshold ? 1 : 0
-    if (bit === cur) {
-      len += 1
-    } else {
-      runs.push({ bit, len })
-      cur = bit
-      len = 1
-    }
-  }
-  runs.push({ bit: cur, len })
-
-  for (let i = 0; i + 5 < runs.length; i++) {
-    if (runs[i].bit !== 1) continue
-    const start6 = [
-      runs[i].len, runs[i + 1].len, runs[i + 2].len,
-      runs[i + 3].len, runs[i + 4].len, runs[i + 5].len,
-    ]
-    const sum11 = start6.reduce((a, b) => a + b, 0)
-    const unitPx = sum11 / 11
-    if (unitPx < 1.0) continue
-
-    const m = matchCode128Symbol(start6, unitPx)
-    if (m.index < 103 || m.index > 105) continue
-    if (m.err > unitPx * unitPx * 22) continue
-
-    let charset = m.index === 103 ? 'A' : m.index === 104 ? 'B' : 'C'
-    let shiftOnce = false
-    let out = ''
-    let pos = i + 6
-    let steps = 0
-
-    while (pos + 5 < runs.length && steps < 35) {
-      steps += 1
-      const symBars = [
-        runs[pos].len, runs[pos + 1].len, runs[pos + 2].len,
-        runs[pos + 3].len, runs[pos + 4].len, runs[pos + 5].len,
-      ]
-      const symSum = symBars.reduce((a, b) => a + b, 0)
-      const localUnit = symSum / 11
-      if (localUnit < 0.75) break
-
-      // رمز التوقف (7 عناصر)
-      if (pos + 6 < runs.length) {
-        const stop7 = [
-          runs[pos].len, runs[pos + 1].len, runs[pos + 2].len,
-          runs[pos + 3].len, runs[pos + 4].len, runs[pos + 5].len, runs[pos + 6].len,
-        ]
-        const stopUnit = stop7.reduce((a, b) => a + b, 0) / 13
-        const stopMatch = matchCode128Symbol(stop7, stopUnit, [CODE128_PATTERNS[106]])
-        if (stopMatch.index === 0 && stopMatch.err <= stopUnit * stopUnit * 25) {
-          break
-        }
-      }
-
-      const cand = matchCode128Symbol(symBars, localUnit)
-      if (cand.index < 0 || cand.err > localUnit * localUnit * 24) break
-      if (cand.index === 106) break
-
-      if (cand.index === 100) {
-        charset = 'B'
-      } else if (cand.index === 101) {
-        charset = 'A'
-      } else if (cand.index === 99) {
-        charset = 'C'
-      } else if (cand.index === 98 && charset !== 'C') {
-        shiftOnce = true
-      } else {
-        const activeSet = shiftOnce ? (charset === 'A' ? 'B' : 'A') : charset
-        shiftOnce = false
-        out += code128ValueToChar(cand.index, activeSet)
-      }
-
-      pos += 6
-    }
-
-    // إزالة آخر حرف إذا كان احتمال كونه checksum يظهر في نهاية السلسلة
-    const cleaned = out.replace(/[^A-Za-z0-9\-_./+]/g, '').trim()
-    if (cleaned.length >= 4) {
-      return cleaned
-    }
+  const formatMap = {
+    code_128: BarcodeFormat.CODE_128,
+    code_39: BarcodeFormat.CODE_39,
+    ean_13: BarcodeFormat.EAN_13,
+    ean_8: BarcodeFormat.EAN_8,
+    upc_a: BarcodeFormat.UPC_A,
+    upc_e: BarcodeFormat.UPC_E,
+    qr_code: BarcodeFormat.QR_CODE,
+    itf: BarcodeFormat.ITF,
+    codabar: BarcodeFormat.CODABAR,
+    data_matrix: BarcodeFormat.DATA_MATRIX,
   }
 
-  return null
-}
+  const possible = (Array.isArray(formats) ? formats : DEFAULT_FORMATS)
+    .map((f) => formatMap[String(f).toLowerCase()])
+    .filter((v) => v !== undefined)
 
-function scanCode128Fallback(video, workCanvas) {
-  const vw = video.videoWidth
-  const vh = video.videoHeight
-  if (!vw || !vh) return null
-
-  const cropW = Math.min(vw, Math.max(280, Math.round(vw * 0.9)))
-  const cropH = Math.min(vh, Math.max(160, Math.round(vh * 0.58)))
-  const sx = Math.max(0, Math.round((vw - cropW) / 2))
-  const sy = Math.max(0, Math.round((vh - cropH) / 2))
-
-  workCanvas.width = cropW
-  workCanvas.height = cropH
-  const ctx = workCanvas.getContext('2d', { willReadFrequently: true })
-  if (!ctx) return null
-
-  ctx.drawImage(video, sx, sy, cropW, cropH, 0, 0, cropW, cropH)
-  const imgData = ctx.getImageData(0, 0, cropW, cropH)
-  const data = imgData.data
-  const grayRow = new Uint8Array(cropW)
-
-  const sampleRows = [
-    Math.round(cropH * 0.25),
-    Math.round(cropH * 0.36),
-    Math.round(cropH * 0.46),
-    Math.round(cropH * 0.5),
-    Math.round(cropH * 0.54),
-    Math.round(cropH * 0.64),
-    Math.round(cropH * 0.75),
-  ]
-
-  for (const y of sampleRows) {
-    if (y < 0 || y >= cropH) continue
-    const rowOffset = y * cropW * 4
-    for (let x = 0; x < cropW; x++) {
-      const i = rowOffset + x * 4
-      grayRow[x] = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8
-    }
-    const val128 = decodeCode128FromRow(grayRow, cropW)
-    if (val128 && val128.length >= 4) {
-      return { value: val128, format: 'code_128' }
-    }
+  if (possible.length) {
+    hints.set(DecodeHintType.POSSIBLE_FORMATS, possible)
   }
 
-  return null
+  return hints
 }
 
 export const barcode = {
@@ -275,8 +101,11 @@ export const barcode = {
     const video = makeVideo(stream)
     await ensureVideoPlaying(video)
 
-    let detector = null
+    const emitter = makeEmitter()
+    let stopped = false
+
     if (hasNativeDetector()) {
+      let detector = null
       try {
         detector = new window.BarcodeDetector({ formats })
       } catch {
@@ -286,63 +115,54 @@ export const barcode = {
           detector = null
         }
       }
-    }
-
-    const emitter = makeEmitter()
-    const workCanvas = document.createElement('canvas')
-    let stopped = false
-    let busy = false
-    let rafId = null
-    let lastCandidate = ''
-    let candidateHits = 0
-
-    async function detectFrame() {
-      if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return
 
       if (detector) {
-        try {
-          const results = await detector.detect(video)
-          if (Array.isArray(results) && results.length > 0) {
-            for (const r of results) {
-              emitter.fire(r.rawValue, r.format)
-            }
-            return
+        let busy = false
+        let rafId = null
+
+        function tick() {
+          if (stopped) return
+          if (!busy && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+            busy = true
+            detector.detect(video)
+              .then((results) => {
+                if (stopped) return
+                for (const r of results || []) {
+                  emitter.fire(r.rawValue, r.format)
+                }
+              })
+              .catch(() => {})
+              .finally(() => {
+                busy = false
+              })
           }
-        } catch (_) {}
-      }
+          rafId = requestAnimationFrame(tick)
+        }
 
-      const fallbackHit = scanCode128Fallback(video, workCanvas)
-      if (fallbackHit) {
-        if (fallbackHit.value === lastCandidate) {
-          candidateHits += 1
-        } else {
-          lastCandidate = fallbackHit.value
-          candidateHits = 1
+        rafId = requestAnimationFrame(tick)
+
+        return {
+          video,
+          onResult: emitter.onResult,
+          stop() {
+            if (stopped) return
+            stopped = true
+            if (rafId) cancelAnimationFrame(rafId)
+            stream.getTracks().forEach((t) => t.stop())
+            video.srcObject = null
+          },
         }
-        // يتطلب تطابق مرتين لتفادي القراءات العشوائية العابرة
-        if (candidateHits >= 2) {
-          candidateHits = 0
-          emitter.fire(fallbackHit.value, fallbackHit.format)
-        }
-      } else {
-        candidateHits = 0
       }
     }
 
-    function tick() {
-      if (stopped) return
-      if (!busy) {
-        busy = true
-        detectFrame()
-          .catch(() => {})
-          .finally(() => {
-            busy = false
-          })
-      }
-      rafId = requestAnimationFrame(tick)
-    }
-
-    rafId = requestAnimationFrame(tick)
+    const hints = buildZxingHints(formats)
+    const reader = new BrowserMultiFormatReader(hints)
+    const controls = await reader.decodeFromStream(stream, video, (result) => {
+      if (stopped || !result) return
+      let format = 'unknown'
+      try { format = String(result.getBarcodeFormat()) } catch (_) {}
+      emitter.fire(result.getText(), format)
+    })
 
     return {
       video,
@@ -350,9 +170,7 @@ export const barcode = {
       stop() {
         if (stopped) return
         stopped = true
-        if (rafId) cancelAnimationFrame(rafId)
-        workCanvas.width = 0
-        workCanvas.height = 0
+        try { controls.stop() } catch (_) {}
         stream.getTracks().forEach((t) => t.stop())
         video.srcObject = null
       },
