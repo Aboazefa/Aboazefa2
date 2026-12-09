@@ -10,12 +10,14 @@ import {
   CheckCircle2,
   Search,
   Pencil,
+  ScanLine,
 } from 'lucide-react'
 import { useLive } from '../lib/useLive'
 import { db } from '../lib/db'
 import { createPdfBlobFromElement } from '../lib/pdfReport'
+import ScanModal from '../components/ScanModal'
 import { toast } from '../components/Toast'
-import { fmtDate, fmtNum, num, qtyOf, todayStr as utilTodayStr, unitOf } from '../utils'
+import { findByCode, fmtDate, fmtNum, num, qtyOf, todayStr as utilTodayStr, unitOf } from '../utils'
 
 const BANNER_SRC = '/clean-water-banner.jpg'
 
@@ -233,6 +235,7 @@ export default function Invoices() {
   const [selectedInvoiceId, setSelectedInvoiceId] = useState('')
   const [saving, setSaving] = useState(false)
   const [approvingId, setApprovingId] = useState('')
+  const [scanRowIndex, setScanRowIndex] = useState(null)
 
   const [invoiceTitle, setInvoiceTitle] = useState('')
   const [customerName, setCustomerName] = useState('')
@@ -240,13 +243,19 @@ export default function Invoices() {
   const [note, setNote] = useState('')
   const [deductStock, setDeductStock] = useState(true)
   const [draftItems, setDraftItems] = useState([
-    { productId: '', qty: '' },
+    { productId: '', qty: '', query: '' },
   ])
 
   const selectedInvoice = useMemo(
     () => (invoices || []).find((inv) => inv.id === selectedInvoiceId) || null,
     [invoices, selectedInvoiceId],
   )
+
+  const productMap = useMemo(() => {
+    const map = new Map()
+    for (const p of products || []) map.set(p.id, p)
+    return map
+  }, [products])
 
   function openNewInvoice() {
     setEditingInvoice(null)
@@ -255,7 +264,8 @@ export default function Invoices() {
     setDate(todayStr())
     setNote('')
     setDeductStock(true)
-    setDraftItems([{ productId: products[0]?.id || '', qty: '' }])
+    setScanRowIndex(null)
+    setDraftItems([{ productId: '', qty: '', query: '' }])
     setCreateOpen(true)
   }
 
@@ -268,18 +278,23 @@ export default function Invoices() {
     setDate(String(inv.date || todayStr()))
     setNote(String(inv.note || ''))
     setDeductStock(Boolean(inv.deductedStock))
+    setScanRowIndex(null)
     const rows = Array.isArray(inv.items) && inv.items.length
-      ? inv.items.map((it) => ({
-          productId: it.productId || '',
-          qty: String(num(it.qty)),
-        }))
-      : [{ productId: products[0]?.id || '', qty: '' }]
+      ? inv.items.map((it) => {
+          const prod = productMap.get(it.productId)
+          return {
+            productId: it.productId || '',
+            qty: String(num(it.qty)),
+            query: prod?.name || it.productName || '',
+          }
+        })
+      : [{ productId: '', qty: '', query: '' }]
     setDraftItems(rows)
     setCreateOpen(true)
   }
 
   function addRow() {
-    setDraftItems((prev) => [...prev, { productId: products[0]?.id || '', qty: '' }])
+    setDraftItems((prev) => [...prev, { productId: '', qty: '', query: '' }])
   }
 
   function removeRow(index) {
@@ -292,11 +307,43 @@ export default function Invoices() {
     )
   }
 
-  const productMap = useMemo(() => {
-    const map = new Map()
-    for (const p of products || []) map.set(p.id, p)
-    return map
-  }, [products])
+  function selectProductForRow(index, product) {
+    if (!product) return
+    setDraftItems((prev) =>
+      prev.map((row, i) =>
+        i === index
+          ? {
+              ...row,
+              productId: product.id,
+              query: product.name || '',
+            }
+          : row
+      )
+    )
+  }
+
+  function handleCodeMatch(rowIndex, rawValue) {
+    const hit = findByCode(products || [], rawValue)
+    if (hit) {
+      selectProductForRow(rowIndex, hit)
+      toast(`تم اختيار الصنف: ${hit.name}`)
+      return true
+    }
+    toast(`لا يوجد منتج مطابق للباركود: ${rawValue}`, 'error')
+    return false
+  }
+
+  function getFilteredProductsForRow(row) {
+    const q = String(row?.query || '').trim().toLowerCase()
+    if (!q) return (products || []).slice(0, 40)
+    return (products || [])
+      .filter((p) =>
+        `${p.name || ''} ${p.sku || ''} ${p.barcode || ''} ${p.category || ''}`
+          .toLowerCase()
+          .includes(q)
+      )
+      .slice(0, 40)
+  }
 
   const filteredInvoices = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -705,7 +752,7 @@ export default function Invoices() {
       {createOpen ? (
         <div
           className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs grid place-items-center p-3 md:p-5 overflow-y-auto"
-          onClick={() => { setCreateOpen(false); setEditingInvoice(null) }}
+          onClick={() => { setCreateOpen(false); setEditingInvoice(null); setScanRowIndex(null) }}
         >
           <form
             onSubmit={handleSaveInvoice}
@@ -719,7 +766,7 @@ export default function Invoices() {
               <button
                 type="button"
                 aria-label="إغلاق"
-                onClick={() => { setCreateOpen(false); setEditingInvoice(null) }}
+                onClick={() => { setCreateOpen(false); setEditingInvoice(null); setScanRowIndex(null) }}
                 className="w-8 h-8 rounded-lg grid place-items-center text-primary/60 hover:bg-primary/8"
               >
                 <X size={17} />
@@ -759,7 +806,7 @@ export default function Invoices() {
               </div>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-primary/75">أصناف الفاتورة</span>
                 <button
@@ -771,47 +818,121 @@ export default function Invoices() {
                 </button>
               </div>
 
-              <div className="space-y-2 max-h-60 overflow-y-auto pe-0.5">
+              <div className="space-y-2.5 max-h-72 overflow-y-auto pe-0.5">
                 {draftItems.map((row, idx) => {
                   const prod = productMap.get(row.productId)
-                  const avail = prod ? qtyOf(prod) : 0
+                  const rowOptions = getFilteredProductsForRow(row)
+                  const showDropdown = !prod || (row.query && row.query.trim() !== (prod.name || '').trim())
+
                   return (
-                    <div key={idx} className="flex items-center gap-2">
-                      <select
-                        value={row.productId}
-                        onChange={(e) => updateRow(idx, 'productId', e.target.value)}
-                        className="input flex-1 text-sm"
-                      >
-                        <option value="">اختر الصنف…</option>
-                        {(products || []).map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} (متاح: {fmtNum(qtyOf(p))})
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        value={row.qty}
-                        onChange={(e) => updateRow(idx, 'qty', e.target.value)}
-                        placeholder="الكمية"
-                        className="input w-28 text-sm num"
-                      />
-                      {draftItems.length > 1 ? (
+                    <div key={idx} className="rounded-xl border border-primary/12 bg-white/75 p-2.5 space-y-2">
+                      <div className="flex items-center gap-2">
+                        <div className="relative flex-1 min-w-0">
+                          <Search size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-primary/40 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={row.query || ''}
+                            onChange={(e) => {
+                              const val = e.target.value
+                              setDraftItems((prev) =>
+                                prev.map((r, i) => {
+                                  if (i !== idx) return r
+                                  const currentProd = productMap.get(r.productId)
+                                  const keepId = currentProd && currentProd.name === val ? r.productId : ''
+                                  return { ...r, query: val, productId: keepId }
+                                })
+                              )
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && row.query?.trim()) {
+                                e.preventDefault()
+                                handleCodeMatch(idx, row.query.trim())
+                              }
+                            }}
+                            placeholder="ابحث بالاسم أو الباركود أو الرمز…"
+                            className="input w-full pr-9 text-xs sm:text-sm"
+                          />
+                        </div>
+
                         <button
                           type="button"
-                          onClick={() => removeRow(idx)}
-                          aria-label="حذف السطر"
-                          className="w-9 h-9 rounded-xl grid place-items-center text-red-600 hover:bg-red-50 shrink-0"
+                          onClick={() => setScanRowIndex(idx)}
+                          className="btn btn-primary !min-h-0 !py-2 !px-3 shrink-0"
+                          title="مسح باركود الصنف"
+                          aria-label="مسح باركود الصنف"
                         >
-                          <Trash2 size={15} />
+                          <ScanLine size={16} />
                         </button>
+
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          value={row.qty}
+                          onChange={(e) => updateRow(idx, 'qty', e.target.value)}
+                          placeholder="الكمية"
+                          className="input w-24 sm:w-28 text-xs sm:text-sm num shrink-0"
+                        />
+
+                        {draftItems.length > 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => removeRow(idx)}
+                            aria-label="حذف السطر"
+                            className="w-9 h-9 rounded-xl grid place-items-center text-red-600 hover:bg-red-50 shrink-0"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        ) : null}
+                      </div>
+
+                      {prod ? (
+                        <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-primary/65">
+                          <span className="truncate font-semibold text-primary">
+                            المختار: {prod.name}
+                          </span>
+                          <span className="num shrink-0">
+                            متاح: <strong>{fmtNum(qtyOf(prod))}</strong> {unitOf(prod)}
+                            {prod.barcode ? ` · ${prod.barcode}` : ''}
+                          </span>
+                        </div>
+                      ) : null}
+
+                      {showDropdown ? (
+                        <div className="max-h-36 overflow-y-auto rounded-lg border border-primary/10 bg-white divide-y divide-primary/5">
+                          {rowOptions.length === 0 ? (
+                            <p className="px-3 py-2 text-xs text-primary/45 text-center">
+                              لا يوجد صنف مطابق للبحث
+                            </p>
+                          ) : (
+                            rowOptions.map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => selectProductForRow(idx, p)}
+                                className="w-full text-right px-3 py-2 hover:bg-primary/[0.04] flex items-center justify-between gap-2 text-xs"
+                              >
+                                <span className="min-w-0 truncate font-medium text-primary">
+                                  {p.name}
+                                  {p.barcode || p.sku ? (
+                                    <span className="text-[10.5px] text-primary/45 num mr-1.5">
+                                      ({p.barcode || p.sku})
+                                    </span>
+                                  ) : null}
+                                </span>
+                                <span className="shrink-0 num font-semibold text-primary/70">
+                                  {fmtNum(qtyOf(p))} {unitOf(p)}
+                                </span>
+                              </button>
+                            ))
+                          )}
+                        </div>
                       ) : null}
                     </div>
                   )
                 })}
               </div>
+
               {draftItems.some((r) => productMap.get(r.productId)) ? (
                 <p className="text-[11px] text-primary/50">
                   تأكد من توفر الكميات المطلوبة في المخزون عند تفعيل الخصم.
@@ -849,7 +970,7 @@ export default function Invoices() {
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-primary/10">
               <button
                 type="button"
-                onClick={() => { setCreateOpen(false); setEditingInvoice(null) }}
+                onClick={() => { setCreateOpen(false); setEditingInvoice(null); setScanRowIndex(null) }}
                 className="btn btn-ghost text-xs"
                 disabled={saving}
               >
@@ -864,6 +985,19 @@ export default function Invoices() {
         </div>
       ) : null}
 
+      <ScanModal
+        open={scanRowIndex !== null}
+        onClose={() => setScanRowIndex(null)}
+        onScan={(val) => {
+          const idx = scanRowIndex
+          setScanRowIndex(null)
+          if (idx === null || idx === undefined) return false
+          return handleCodeMatch(idx, val)
+        }}
+        title="امسح باركود الصنف"
+        subtitle="سيُختار الصنف في سطر الفاتورة تلقائياً"
+      />
+
       <InvoicePreviewModal
         invoice={selectedInvoice}
         onClose={() => setSelectedInvoiceId('')}
@@ -873,4 +1007,4 @@ export default function Invoices() {
       />
     </div>
   )
-}
+            }
