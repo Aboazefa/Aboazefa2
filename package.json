@@ -25,6 +25,7 @@
     "react-leaflet": "^4.2.1",
     "html2canvas": "^1.4.1",
     "jspdf": "^2.5.1",
+    "exceljs": "^4.4.0",
     "@vitejs/plugin-react": "^4.2.0",
     "autoprefixer": "^10.4.16",
     "postcss": "^8.4.32",
