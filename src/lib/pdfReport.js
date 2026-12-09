@@ -26,9 +26,11 @@ function imageElementToDataUrl(imgEl) {
     const ctx = canvas.getContext('2d')
     if (!ctx) return null
 
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
     ctx.drawImage(imgEl, 0, 0, w, h)
     return {
-      dataUrl: canvas.toDataURL('image/jpeg', 0.92),
+      dataUrl: canvas.toDataURL('image/png'),
       naturalWidth: w,
       naturalHeight: h,
     }
@@ -99,8 +101,8 @@ async function resolveBannerInfo(rootElement) {
 function createFallbackBannerDataUrl() {
   try {
     const canvas = document.createElement('canvas')
-    canvas.width = 1200
-    canvas.height = 180
+    canvas.width = 1600
+    canvas.height = 240
     const ctx = canvas.getContext('2d')
     if (!ctx) return null
 
@@ -111,17 +113,17 @@ function createFallbackBannerDataUrl() {
     ctx.fillRect(0, 0, canvas.width, canvas.height)
 
     ctx.fillStyle = '#ffffff'
-    ctx.font = 'bold 42px sans-serif'
+    ctx.font = 'bold 56px sans-serif'
     ctx.textAlign = 'right'
     ctx.textBaseline = 'middle'
-    ctx.fillText('Clean Water', canvas.width - 48, canvas.height / 2 - 14)
+    ctx.fillText('Clean Water', canvas.width - 64, canvas.height / 2 - 18)
 
-    ctx.fillStyle = 'rgba(255,255,255,0.82)'
-    ctx.font = '24px sans-serif'
-    ctx.fillText('تقرير معتمد — Clean Water', canvas.width - 48, canvas.height / 2 + 28)
+    ctx.fillStyle = 'rgba(255,255,255,0.85)'
+    ctx.font = '32px sans-serif'
+    ctx.fillText('تقرير معتمد — Clean Water', canvas.width - 64, canvas.height / 2 + 36)
 
     return {
-      dataUrl: canvas.toDataURL('image/jpeg', 0.9),
+      dataUrl: canvas.toDataURL('image/png'),
       naturalWidth: canvas.width,
       naturalHeight: canvas.height,
     }
@@ -138,13 +140,13 @@ function drawPageHeaderBanner(pdf, bannerInfo, marginX, topY, usableWidth) {
   const bannerHeightMm = Math.min(20, Math.max(12, usableWidth * ratio))
   pdf.addImage(
     bannerInfo.dataUrl,
-    'JPEG',
+    'PNG',
     marginX,
     topY,
     usableWidth,
     bannerHeightMm,
     undefined,
-    'FAST'
+    'NONE'
   )
   return bannerHeightMm + 3
 }
@@ -223,7 +225,9 @@ export async function createPdfBlobFromElement(element) {
   clone.style.overflow = 'visible'
   clone.style.fontFamily = "'Cairo', 'Tajawal', 'Noto Sans Arabic', 'Tahoma', 'Arial', sans-serif"
 
-  clone.querySelectorAll('button, [data-no-pdf="true"]').forEach((el) => el.remove())
+  clone
+    .querySelectorAll('button, [data-no-pdf="true"], [aria-label*="menu" i], [aria-label*="قائمة"]')
+    .forEach((el) => el.remove())
 
   clone.querySelectorAll('img').forEach((img) => {
     const src = String(img.getAttribute('src') || '')
@@ -279,7 +283,7 @@ export async function createPdfBlobFromElement(element) {
 
     const isGrid = clone.style.display === 'grid' || element.style.display === 'grid'
     const targets = !isGrid && blocks.length > 0 ? blocks : [clone]
-    const primaryScale = blocks.length > 24 ? 2 : 3
+    const primaryScale = blocks.length > 35 ? 2 : 3
     let currentYmm = contentStartYmm
     let isFirstPage = true
 
