@@ -3,6 +3,7 @@ import { BrowserMultiFormatReader } from '@zxing/browser'
 import { DecodeHintType, BarcodeFormat } from '@zxing/library'
 
 const RESCAN_COOLDOWN_MS = 1000
+const SCAN_INTERVAL_MS = 160
 
 const DEFAULT_FORMATS = [
   'code_128', 'code_39', 'ean_13', 'ean_8', 'upc_a',
@@ -102,67 +103,76 @@ export const barcode = {
     await ensureVideoPlaying(video)
 
     const emitter = makeEmitter()
-    let stopped = false
+    const hints = buildZxingHints(formats)
+    const reader = new BrowserMultiFormatReader(hints)
 
+    let nativeDetector = null
     if (hasNativeDetector()) {
-      let detector = null
       try {
-        detector = new window.BarcodeDetector({ formats })
+        nativeDetector = new window.BarcodeDetector({ formats })
       } catch {
         try {
-          detector = new window.BarcodeDetector()
+          nativeDetector = new window.BarcodeDetector()
         } catch {
-          detector = null
-        }
-      }
-
-      if (detector) {
-        let busy = false
-        let rafId = null
-
-        function tick() {
-          if (stopped) return
-          if (!busy && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
-            busy = true
-            detector.detect(video)
-              .then((results) => {
-                if (stopped) return
-                for (const r of results || []) {
-                  emitter.fire(r.rawValue, r.format)
-                }
-              })
-              .catch(() => {})
-              .finally(() => {
-                busy = false
-              })
-          }
-          rafId = requestAnimationFrame(tick)
-        }
-
-        rafId = requestAnimationFrame(tick)
-
-        return {
-          video,
-          onResult: emitter.onResult,
-          stop() {
-            if (stopped) return
-            stopped = true
-            if (rafId) cancelAnimationFrame(rafId)
-            stream.getTracks().forEach((t) => t.stop())
-            video.srcObject = null
-          },
+          nativeDetector = null
         }
       }
     }
 
-    const hints = buildZxingHints(formats)
-    const reader = new BrowserMultiFormatReader(hints)
-    const controls = await reader.decodeFromStream(stream, video, (result) => {
-      if (stopped || !result) return
-      let format = 'unknown'
-      try { format = String(result.getBarcodeFormat()) } catch (_) {}
-      emitter.fire(result.getText(), format)
-    })
+    const workCanvas = document.createElement('canvas')
+    const ctx = workCanvas.getContext('2d', { willReadFrequently: true })
+
+    let stopped = false
+    let busy = false
+    let timerId = null
+
+    async function scanFrame() {
+      if (stopped || busy) return
+      if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return
+
+      busy = true
+      try {
+        if (nativeDetector) {
+          try {
+            const nativeResults = await nativeDetector.detect(video)
+            if (Array.isArray(nativeResults) && nativeResults.length > 0) {
+              for (const r of nativeResults) {
+                emitter.fire(r.rawValue, r.format)
+              }
+              return
+            }
+          } catch (_) {}
+        }
+
+        if (!ctx) return
+        const vw = video.videoWidth
+        const vh = video.videoHeight
+        if (workCanvas.width !== vw || workCanvas.height !== vh) {
+          workCanvas.width = vw
+          workCanvas.height = vh
+        }
+
+        ctx.drawImage(video, 0, 0, vw, vh)
+        try {
+          const zxingResult = reader.decodeFromCanvas(workCanvas)
+          if (zxingResult && !stopped) {
+            let format = 'unknown'
+            try { format = String(zxingResult.getBarcodeFormat()) } catch (_) {}
+            emitter.fire(zxingResult.getText(), format)
+          }
+        } catch (_) {}
+      } finally {
+        busy = false
+      }
+    }
+
+    timerId = setInterval(() => {
+      if (!stopped) {
+        scanFrame().catch(() => {})
+      }
+    }, SCAN_INTERVAL_MS)
+
+    scanFrame().catch(() => {})
 
     return {
       video,
@@ -170,7 +180,10 @@ export const barcode = {
       stop() {
         if (stopped) return
         stopped = true
-        try { controls.stop() } catch (_) {}
+        if (timerId) clearInterval(timerId)
+        try { reader.reset() } catch (_) {}
+        workCanvas.width = 0
+        workCanvas.height = 0
         stream.getTracks().forEach((t) => t.stop())
         video.srcObject = null
       },
