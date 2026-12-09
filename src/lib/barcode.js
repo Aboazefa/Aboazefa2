@@ -57,6 +57,16 @@ function triggerHapticFeedback() {
   } catch (_) {}
 }
 
+function supportsTorch(track) {
+  if (!track || typeof track.getCapabilities !== 'function') return false
+  try {
+    const caps = track.getCapabilities()
+    return Boolean(caps && caps.torch)
+  } catch (_) {
+    return false
+  }
+}
+
 function makeConfirmedEmitter() {
   let callback = null
   const lastFired = new Map()
@@ -147,6 +157,23 @@ export const barcode = {
     await ensureVideoPlaying(video)
 
     const videoTrack = stream.getVideoTracks()[0] || null
+    const torchSupported = supportsTorch(videoTrack)
+    let torchEnabled = false
+
+    async function setTorch(enabled) {
+      if (!videoTrack || typeof videoTrack.applyConstraints !== 'function') return false
+      const target = Boolean(enabled)
+      try {
+        await videoTrack.applyConstraints({
+          advanced: [{ torch: target }],
+        })
+        torchEnabled = target
+        return true
+      } catch (_) {
+        return false
+      }
+    }
+
     const emitter = makeConfirmedEmitter()
     const hints = buildZxingHints(formats)
     const reader = new BrowserMultiFormatReader(hints)
@@ -223,22 +250,18 @@ export const barcode = {
 
     return {
       video,
+      torchSupported,
+      isTorchEnabled: () => torchEnabled,
+      setTorch,
+      toggleTorch: () => setTorch(!torchEnabled),
       onResult: emitter.onResult,
-      async setTorch(enabled) {
-        if (!videoTrack || typeof videoTrack.applyConstraints !== 'function') return false
-        try {
-          await videoTrack.applyConstraints({
-            advanced: [{ torch: Boolean(enabled) }],
-          })
-          return true
-        } catch (_) {
-          return false
-        }
-      },
       stop() {
         if (stopped) return
         stopped = true
         if (timerId) clearInterval(timerId)
+        if (torchEnabled) {
+          setTorch(false).catch(() => {})
+        }
         try { reader.reset() } catch (_) {}
         workCanvas.width = 0
         workCanvas.height = 0
