@@ -2,8 +2,11 @@ import { openBarcodeCamera, isSupported as cameraSupported } from './_vision-loa
 import { BrowserMultiFormatReader } from '@zxing/browser'
 import { DecodeHintType, BarcodeFormat } from '@zxing/library'
 
-const RESCAN_COOLDOWN_MS = 1000
-const SCAN_INTERVAL_MS = 160
+const RESCAN_COOLDOWN_MS = 1200
+const SCAN_INTERVAL_MS = 130
+const MAX_SCAN_WIDTH = 1280
+const CONFIRM_WINDOW_MS = 1500
+const REQUIRED_CONFIRMATIONS = 2
 
 const DEFAULT_FORMATS = [
   'code_128', 'code_39', 'ean_13', 'ean_8', 'upc_a',
@@ -46,19 +49,43 @@ async function ensureVideoPlaying(video) {
   }
 }
 
-function makeEmitter() {
+function triggerHapticFeedback() {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(45)
+    }
+  } catch (_) {}
+}
+
+function makeConfirmedEmitter() {
   let callback = null
   const lastFired = new Map()
+  const candidates = new Map()
+
   return {
-    onResult(fn) { callback = fn },
-    fire(value, format) {
+    onResult(fn) {
+      callback = fn
+    },
+    submit(value, format) {
       const normalized = String(value ?? '').trim()
       if (!normalized) return
+
       const now = Date.now()
       const last = lastFired.get(normalized) || 0
       if (now - last < RESCAN_COOLDOWN_MS) return
+
+      const prev = candidates.get(normalized)
+      const count = prev && now - prev.seenAt <= CONFIRM_WINDOW_MS ? prev.count + 1 : 1
+      candidates.set(normalized, { count, seenAt: now })
+
+      if (count < REQUIRED_CONFIRMATIONS) return
+
+      candidates.delete(normalized)
       lastFired.set(normalized, now)
-      if (callback) callback({ value: normalized, format: format || 'unknown' })
+      triggerHapticFeedback()
+      if (callback) {
+        callback({ value: normalized, format: format || 'unknown' })
+      }
     },
   }
 }
@@ -91,6 +118,23 @@ function buildZxingHints(formats) {
   return hints
 }
 
+function computeCenterCrop(vw, vh) {
+  const cropW = Math.round(vw * 0.84)
+  const cropH = Math.round(vh * 0.56)
+  const sx = Math.round((vw - cropW) / 2)
+  const sy = Math.round((vh - cropH) / 2)
+
+  let outW = cropW
+  let outH = cropH
+  if (outW > MAX_SCAN_WIDTH) {
+    const scale = MAX_SCAN_WIDTH / outW
+    outW = MAX_SCAN_WIDTH
+    outH = Math.max(1, Math.round(cropH * scale))
+  }
+
+  return { sx, sy, cropW, cropH, outW, outH }
+}
+
 export const barcode = {
   isSupported: cameraSupported,
 
@@ -102,7 +146,8 @@ export const barcode = {
     const video = makeVideo(stream)
     await ensureVideoPlaying(video)
 
-    const emitter = makeEmitter()
+    const videoTrack = stream.getVideoTracks()[0] || null
+    const emitter = makeConfirmedEmitter()
     const hints = buildZxingHints(formats)
     const reader = new BrowserMultiFormatReader(hints)
 
@@ -127,38 +172,40 @@ export const barcode = {
     let timerId = null
 
     async function scanFrame() {
-      if (stopped || busy) return
+      if (stopped || busy || !ctx) return
       if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return
 
       busy = true
       try {
+        const { sx, sy, cropW, cropH, outW, outH } = computeCenterCrop(
+          video.videoWidth,
+          video.videoHeight
+        )
+        if (workCanvas.width !== outW || workCanvas.height !== outH) {
+          workCanvas.width = outW
+          workCanvas.height = outH
+        }
+
+        ctx.drawImage(video, sx, sy, cropW, cropH, 0, 0, outW, outH)
+
         if (nativeDetector) {
           try {
-            const nativeResults = await nativeDetector.detect(video)
+            const nativeResults = await nativeDetector.detect(workCanvas)
             if (Array.isArray(nativeResults) && nativeResults.length > 0) {
               for (const r of nativeResults) {
-                emitter.fire(r.rawValue, r.format)
+                emitter.submit(r.rawValue, r.format)
               }
               return
             }
           } catch (_) {}
         }
 
-        if (!ctx) return
-        const vw = video.videoWidth
-        const vh = video.videoHeight
-        if (workCanvas.width !== vw || workCanvas.height !== vh) {
-          workCanvas.width = vw
-          workCanvas.height = vh
-        }
-
-        ctx.drawImage(video, 0, 0, vw, vh)
         try {
           const zxingResult = reader.decodeFromCanvas(workCanvas)
           if (zxingResult && !stopped) {
             let format = 'unknown'
             try { format = String(zxingResult.getBarcodeFormat()) } catch (_) {}
-            emitter.fire(zxingResult.getText(), format)
+            emitter.submit(zxingResult.getText(), format)
           }
         } catch (_) {}
       } finally {
@@ -177,6 +224,17 @@ export const barcode = {
     return {
       video,
       onResult: emitter.onResult,
+      async setTorch(enabled) {
+        if (!videoTrack || typeof videoTrack.applyConstraints !== 'function') return false
+        try {
+          await videoTrack.applyConstraints({
+            advanced: [{ torch: Boolean(enabled) }],
+          })
+          return true
+        } catch (_) {
+          return false
+        }
+      },
       stop() {
         if (stopped) return
         stopped = true
