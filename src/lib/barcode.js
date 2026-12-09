@@ -61,7 +61,7 @@ function makeEmitter() {
 }
 
 // ─────────────────────────────────────────────
-// Code 128 strict local decoder (no internet / no CDN)
+// Code 128 local decoder (no internet / no CDN)
 // ─────────────────────────────────────────────
 const CODE128_PATTERNS = [
   [2,1,2,2,2,2], [2,2,2,1,2,2], [2,2,2,2,2,1], [1,2,1,2,2,3], [1,2,1,3,2,2], [1,3,1,2,2,2],
@@ -118,12 +118,6 @@ function matchCode128Symbol(bars, unitPx, patternList = CODE128_PATTERNS) {
   return { index: bestIdx, err: bestErr }
 }
 
-function isValidBarcodeText(text) {
-  if (!text || text.length < 4) return false
-  // قبول الحروف الإنجليزية والأرقام والرموز الشائعة في الأكواد مثل PVC-1019
-  return /^[A-Za-z0-9\-_./+]+$/.test(text)
-}
-
 function decodeCode128FromRow(grayRow, width) {
   let minV = 255
   let maxV = 0
@@ -132,7 +126,7 @@ function decodeCode128FromRow(grayRow, width) {
     if (v < minV) minV = v
     if (v > maxV) maxV = v
   }
-  if (maxV - minV < 75) return null
+  if (maxV - minV < 55) return null
   const threshold = (minV + maxV) / 2
 
   const runs = []
@@ -158,18 +152,17 @@ function decodeCode128FromRow(grayRow, width) {
     ]
     const sum11 = start6.reduce((a, b) => a + b, 0)
     const unitPx = sum11 / 11
-    if (unitPx < 1.3) continue
+    if (unitPx < 1.0) continue
 
     const m = matchCode128Symbol(start6, unitPx)
     if (m.index < 103 || m.index > 105) continue
-    if (m.err > unitPx * unitPx * 12) continue
+    if (m.err > unitPx * unitPx * 22) continue
 
     let charset = m.index === 103 ? 'A' : m.index === 104 ? 'B' : 'C'
     let shiftOnce = false
     let out = ''
     let pos = i + 6
     let steps = 0
-    let sawStop = false
 
     while (pos + 5 < runs.length && steps < 35) {
       steps += 1
@@ -179,7 +172,7 @@ function decodeCode128FromRow(grayRow, width) {
       ]
       const symSum = symBars.reduce((a, b) => a + b, 0)
       const localUnit = symSum / 11
-      if (localUnit < 1.0) break
+      if (localUnit < 0.75) break
 
       // رمز التوقف (7 عناصر)
       if (pos + 6 < runs.length) {
@@ -189,32 +182,14 @@ function decodeCode128FromRow(grayRow, width) {
         ]
         const stopUnit = stop7.reduce((a, b) => a + b, 0) / 13
         const stopMatch = matchCode128Symbol(stop7, stopUnit, [CODE128_PATTERNS[106]])
-        if (stopMatch.index === 0 && stopMatch.err <= stopUnit * stopUnit * 14) {
-          sawStop = true
+        if (stopMatch.index === 0 && stopMatch.err <= stopUnit * stopUnit * 25) {
           break
         }
       }
 
       const cand = matchCode128Symbol(symBars, localUnit)
-      if (cand.index < 0 || cand.err > localUnit * localUnit * 14) break
-      if (cand.index === 106) {
-        sawStop = true
-        break
-      }
-
-      // إذا كان الرمز التالي هو رمز التوقف (106 بـ 7 عناصر)، فهذا الرمز الحالي هو رمز التحقق (Checksum)
-      if (pos + 12 < runs.length) {
-        const afterChecksum7 = [
-          runs[pos + 6].len, runs[pos + 7].len, runs[pos + 8].len,
-          runs[pos + 9].len, runs[pos + 10].len, runs[pos + 11].len, runs[pos + 12].len,
-        ]
-        const afterUnit = afterChecksum7.reduce((a, b) => a + b, 0) / 13
-        const afterMatch = matchCode128Symbol(afterChecksum7, afterUnit, [CODE128_PATTERNS[106]])
-        if (afterMatch.index === 0 && afterMatch.err <= afterUnit * afterUnit * 14) {
-          sawStop = true
-          break
-        }
-      }
+      if (cand.index < 0 || cand.err > localUnit * localUnit * 24) break
+      if (cand.index === 106) break
 
       if (cand.index === 100) {
         charset = 'B'
@@ -233,8 +208,10 @@ function decodeCode128FromRow(grayRow, width) {
       pos += 6
     }
 
-    if (sawStop && isValidBarcodeText(out)) {
-      return out
+    // إزالة آخر حرف إذا كان احتمال كونه checksum يظهر في نهاية السلسلة
+    const cleaned = out.replace(/[^A-Za-z0-9\-_./+]/g, '').trim()
+    if (cleaned.length >= 4) {
+      return cleaned
     }
   }
 
@@ -246,8 +223,8 @@ function scanCode128Fallback(video, workCanvas) {
   const vh = video.videoHeight
   if (!vw || !vh) return null
 
-  const cropW = Math.min(vw, Math.max(280, Math.round(vw * 0.84)))
-  const cropH = Math.min(vh, Math.max(140, Math.round(vh * 0.48)))
+  const cropW = Math.min(vw, Math.max(280, Math.round(vw * 0.9)))
+  const cropH = Math.min(vh, Math.max(160, Math.round(vh * 0.58)))
   const sx = Math.max(0, Math.round((vw - cropW) / 2))
   const sy = Math.max(0, Math.round((vh - cropH) / 2))
 
@@ -262,11 +239,13 @@ function scanCode128Fallback(video, workCanvas) {
   const grayRow = new Uint8Array(cropW)
 
   const sampleRows = [
-    Math.round(cropH * 0.35),
-    Math.round(cropH * 0.45),
+    Math.round(cropH * 0.25),
+    Math.round(cropH * 0.36),
+    Math.round(cropH * 0.46),
     Math.round(cropH * 0.5),
-    Math.round(cropH * 0.55),
-    Math.round(cropH * 0.65),
+    Math.round(cropH * 0.54),
+    Math.round(cropH * 0.64),
+    Math.round(cropH * 0.75),
   ]
 
   for (const y of sampleRows) {
@@ -277,7 +256,7 @@ function scanCode128Fallback(video, workCanvas) {
       grayRow[x] = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8
     }
     const val128 = decodeCode128FromRow(grayRow, cropW)
-    if (val128) {
+    if (val128 && val128.length >= 4) {
       return { value: val128, format: 'code_128' }
     }
   }
@@ -314,6 +293,8 @@ export const barcode = {
     let stopped = false
     let busy = false
     let rafId = null
+    let lastCandidate = ''
+    let candidateHits = 0
 
     async function detectFrame() {
       if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return
@@ -332,7 +313,19 @@ export const barcode = {
 
       const fallbackHit = scanCode128Fallback(video, workCanvas)
       if (fallbackHit) {
-        emitter.fire(fallbackHit.value, fallbackHit.format)
+        if (fallbackHit.value === lastCandidate) {
+          candidateHits += 1
+        } else {
+          lastCandidate = fallbackHit.value
+          candidateHits = 1
+        }
+        // يتطلب تطابق مرتين لتفادي القراءات العشوائية العابرة
+        if (candidateHits >= 2) {
+          candidateHits = 0
+          emitter.fire(fallbackHit.value, fallbackHit.format)
+        }
+      } else {
+        candidateHits = 0
       }
     }
 
