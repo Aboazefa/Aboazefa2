@@ -19,99 +19,174 @@ function calcColWidths(cols, rows) {
       const len = String(raw ?? '').length
       if (len > maxDataLen) maxDataLen = len
     }
-    const longest = Math.max(headerLen, maxDataLen, 8)
-    // تقدير عرض مناسب بالبكسل للعربية والإنجليزية
-    return Math.min(Math.max(longest * 11 + 24, 95), 360)
+    const longest = Math.max(headerLen, maxDataLen, 9)
+    return Math.min(Math.max(longest * 12 + 28, 100), 380)
   })
 }
 
-function buildSheetHtml(sheet, colCount) {
+async function resolveBannerDataUrl() {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return ''
+  const candidates = [
+    BANNER_SRC,
+    './clean-water-banner.jpg',
+    'clean-water-banner.jpg',
+    window.location?.origin ? `${window.location.origin}${BANNER_SRC}` : '',
+  ].filter(Boolean)
+
+  for (const url of candidates) {
+    try {
+      const res = await fetch(url)
+      if (!res.ok) continue
+      const blob = await res.blob()
+      if (!blob || !blob.size) continue
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onloadend = () => resolve(String(reader.result || ''))
+        reader.onerror = () => reject(new Error('read error'))
+        reader.readAsDataURL(blob)
+      })
+      if (dataUrl.startsWith('data:image/')) return dataUrl
+    } catch (_) {
+      // جرّب المسار التالي
+    }
+  }
+  return ''
+}
+
+function getSectionPalette(title, index) {
+  const isMovements = title.includes('حرك') || index === 1
+  if (isMovements) {
+    return {
+      bannerBg: '#0f3d5e',
+      bannerBorder: '#09273d',
+      headerBg: '#1d6fa5',
+      headerBorder: '#14527a',
+      zebraBg: '#eef6fc',
+      cellBorder: '#cfe2f3',
+      totalBg: '#dcebf7',
+    }
+  }
+  return {
+    bannerBg: '#0a453a',
+    bannerBorder: '#062c25',
+    headerBg: '#16866a',
+    headerBorder: '#0f634e',
+    zebraBg: '#eff8f5',
+    cellBorder: '#cde7df',
+    totalBg: '#dcf0ea',
+  }
+}
+
+function buildSheetHtml(sheet, sheetIndex, colCount) {
   const title = String(sheet?.name || 'تقرير').trim()
   const cols = Array.isArray(sheet?.columns) ? sheet.columns : []
   const rows = Array.isArray(sheet?.rows) ? sheet.rows : []
   const effectiveCols = cols.length ? cols : [{ key: 'value', header: 'البيان' }]
   const span = Math.max(effectiveCols.length, colCount, 1)
   const widths = calcColWidths(effectiveCols, rows)
+  const palette = getSectionPalette(title, sheetIndex)
 
   const colGroupHtml = `<colgroup>${widths
-    .map((w) => `<col style="width:${w}px;" />`)
+    .map((w) => `<col width="${w}" style="width:${w}px;" />`)
     .join('')}</colgroup>`
 
-  // السطر 1: عنوان التقرير/القسم ممتد على كامل الأعمدة
-  const row1Html = `
-    <tr style="height:30px;">
-      <td colspan="${span}" style="background-color:#0f3d5e;color:#ffffff;font-weight:700;font-size:14px;text-align:right;padding:6px 12px;border:1px solid #0f3d5e;">
-        ${escHtml(title)}
+  // سطر فاصل علوي عند وجود أكثر من جدول
+  const spacerRow =
+    sheetIndex > 0
+      ? `<tr height="14" style="height:14px;"><td colspan="${span}" bgcolor="#ffffff" style="background-color:#ffffff;border:none;"></td></tr>`
+      : ''
+
+  // سطر عنوان القسم (المنتجات / الحركات) بلون مميز وبارز
+  const sectionTitleRow = `
+    <tr height="34" style="height:34px;">
+      <td colspan="${span}" bgcolor="${palette.bannerBg}" align="right" style="background-color:${palette.bannerBg};color:#ffffff;font-weight:bold;font-size:14pt;text-align:right;vertical-align:middle;padding:8px 14px;border:1px solid ${palette.bannerBorder};">
+        <font color="#ffffff"><b>${escHtml(title)} (${rows.length})</b></font>
       </td>
     </tr>`
 
-  // السطر 2: صف العناوين الملوّن والواضح
-  const row2Html = `
-    <tr style="height:28px;">
-      ${effectiveCols
-        .map(
-          (c) =>
-            `<th style="background-color:#1c6ea4;color:#ffffff;font-weight:700;font-size:12.5px;text-align:center;padding:6px 10px;border:1px solid #155682;white-space:nowrap;">${escHtml(
-              c.header || ''
-            )}</th>`
-        )
-        .join('')}
-    </tr>`
+  // سطر عناوين الأعمدة (سطر 3 و سطر 24) بلون متناسق وجميل
+  const headerCells = effectiveCols
+    .map(
+      (c) =>
+        `<th bgcolor="${palette.headerBg}" align="center" style="background-color:${palette.headerBg};color:#ffffff;font-weight:bold;font-size:11.5pt;text-align:center;vertical-align:middle;padding:7px 10px;border:1px solid ${palette.headerBorder};white-space:nowrap;"><font color="#ffffff"><b>${escHtml(
+          c.header || ''
+        )}</b></font></th>`
+    )
+    .join('')
 
-  // أسطر البيانات بدءاً من السطر 3
+  const emptyColsPad =
+    span > effectiveCols.length
+      ? `<th colspan="${span - effectiveCols.length}" bgcolor="${palette.headerBg}" style="background-color:${palette.headerBg};border:1px solid ${palette.headerBorder};"></th>`
+      : ''
+
+  const colHeadersRow = `<tr height="30" style="height:30px;">${headerCells}${emptyColsPad}</tr>`
+
+  // أسطر البيانات
   const dataRowsHtml = rows
     .map((r, rIdx) => {
-      const bg = rIdx % 2 === 1 ? '#f4f9fc' : '#ffffff'
+      const bg = rIdx % 2 === 1 ? palette.zebraBg : '#ffffff'
       const cellsHtml = effectiveCols
         .map((c, idx) => {
           const raw = Array.isArray(r) ? r[idx] : r?.[c.key]
           const valStr = String(raw ?? '')
           const isNum = valStr !== '' && !Number.isNaN(Number(valStr.replace(/,/g, '')))
-          return `<td style="background-color:${bg};color:#102a43;font-size:12px;text-align:${
-            isNum ? 'center' : 'right'
-          };padding:5px 10px;border:1px solid #d9e6f2;mso-number-format:'\\@';">${escHtml(valStr)}</td>`
+          const alignVal = c.align === 'right' || isNum ? 'center' : 'right'
+          return `<td bgcolor="${bg}" align="${alignVal}" style="background-color:${bg};color:#102a43;font-size:11pt;text-align:${alignVal};vertical-align:middle;padding:6px 10px;border:1px solid ${palette.cellBorder};mso-number-format:'\\@';"><font color="#102a43">${escHtml(
+            valStr
+          )}</font></td>`
         })
         .join('')
-      return `<tr style="height:24px;">${cellsHtml}</tr>`
+
+      const rowPad =
+        span > effectiveCols.length
+          ? `<td colspan="${span - effectiveCols.length}" bgcolor="${bg}" style="background-color:${bg};border:1px solid ${palette.cellBorder};"></td>`
+          : ''
+
+      return `<tr height="25" style="height:25px;">${cellsHtml}${rowPad}</tr>`
     })
     .join('')
 
   return `
-    <table dir="rtl" cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%;margin-bottom:20px;font-family:'Segoe UI',Tahoma,Arial,sans-serif;">
-      ${colGroupHtml}
-      ${row1Html}
-      ${row2Html}
-      ${dataRowsHtml}
-    </table>`
+    ${spacerRow}
+    ${colGroupHtml}
+    ${sectionTitleRow}
+    ${colHeadersRow}
+    ${dataRowsHtml}`
 }
 
-function buildWorkbookHtml(sheets) {
-  const list = Array.isArray(sheets) && sheets.length
-    ? sheets
-    : [{ name: 'تقرير', columns: [{ key: 'item', header: 'البيان' }], rows: [] }]
+async function buildWorkbookHtml(sheets) {
+  const list =
+    Array.isArray(sheets) && sheets.length
+      ? sheets
+      : [{ name: 'تقرير', columns: [{ key: 'item', header: 'البيان' }], rows: [] }]
 
   const maxCols = Math.max(
     1,
     ...list.map((s) => (Array.isArray(s?.columns) ? s.columns.length : 1))
   )
 
-  let bannerBase64 = ''
-  if (typeof window !== 'undefined' && window.location?.origin) {
-    bannerBase64 = `${window.location.origin}${BANNER_SRC}`
-  }
+  const bannerDataUrl = await resolveBannerDataUrl()
+  const nowStr = new Date().toLocaleDateString('ar-EG', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  })
 
-  const bannerBlock = bannerBase64
+  const bannerRowHtml = bannerDataUrl
     ? `
-      <table dir="rtl" cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%;margin-bottom:10px;">
-        <tr style="height:56px;">
-          <td colspan="${maxCols}" style="text-align:center;padding:4px;border:1px solid #cbd5e1;background-color:#ffffff;">
-            <img src="${escHtml(bannerBase64)}" alt="Clean Water" style="max-height:48px;width:auto;display:inline-block;" />
-          </td>
-        </tr>
-      </table>`
-    : ''
+      <tr height="68" style="height:68px;">
+        <td colspan="${maxCols}" bgcolor="#ffffff" align="center" style="background-color:#ffffff;text-align:center;vertical-align:middle;padding:6px;border:1px solid #cbd5e1;">
+          <img src="${bannerDataUrl}" alt="Clean Water" height="54" style="height:54px;width:auto;display:inline-block;" />
+        </td>
+      </tr>`
+    : `
+      <tr height="42" style="height:42px;">
+        <td colspan="${maxCols}" bgcolor="#0a453a" align="center" style="background-color:#0a453a;color:#ffffff;font-weight:bold;font-size:15pt;text-align:center;vertical-align:middle;padding:8px;border:1px solid #062c25;">
+          <font color="#ffffff"><b>Clean Water — تقرير جرد وحركات المخزون (${escHtml(nowStr)})</b></font>
+        </td>
+      </tr>`
 
-  const sheetsHtml = list.map((s) => buildSheetHtml(s, maxCols)).join('')
+  const sectionsHtml = list.map((s, idx) => buildSheetHtml(s, idx, maxCols)).join('')
 
   return `<!DOCTYPE html>
 <html xmlns:o="urn:schemas-microsoft-com:office:office"
@@ -129,6 +204,12 @@ function buildWorkbookHtml(sheets) {
           <x:Name>Clean Water Report</x:Name>
           <x:WorksheetOptions>
             <x:DisplayRightToLeft/>
+            <x:Print>
+              <x:ValidPrinterInfo/>
+              <x:PaperSizeIndex>9</x:PaperSizeIndex>
+              <x:HorizontalResolution>600</x:HorizontalResolution>
+              <x:VerticalResolution>600</x:VerticalResolution>
+            </x:Print>
           </x:WorksheetOptions>
         </x:ExcelWorksheet>
       </x:ExcelWorksheets>
@@ -136,13 +217,15 @@ function buildWorkbookHtml(sheets) {
   </xml>
   <![endif]-->
   <style>
-    body { font-family: 'Segoe UI', Tahoma, Arial, sans-serif; direction: rtl; background: #ffffff; margin: 8px; }
-    table { border-collapse: collapse; }
+    body { font-family: 'Segoe UI', Tahoma, Arial, sans-serif; direction: rtl; background: #ffffff; margin: 10px; }
+    table { border-collapse: collapse; width: 100%; }
   </style>
 </head>
 <body dir="rtl">
-  ${bannerBlock}
-  ${sheetsHtml}
+  <table dir="rtl" cellspacing="0" cellpadding="0" border="1" style="border-collapse:collapse;width:100%;font-family:'Segoe UI',Tahoma,Arial,sans-serif;">
+    ${bannerRowHtml}
+    ${sectionsHtml}
+  </table>
 </body>
 </html>`
 }
@@ -279,12 +362,13 @@ export async function saveBlobFile(blob, fileName, mimeType = 'application/octet
 }
 
 export async function downloadLocalExcel(sheets, fileName = 'report.xls') {
-  const baseName = String(fileName || 'report')
-    .replace(/\.(xlsx|xls|csv)$/i, '')
-    .trim() || 'report'
+  const baseName =
+    String(fileName || 'report')
+      .replace(/\.(xlsx|xls|csv)$/i, '')
+      .trim() || 'report'
   const safeName = `${baseName}.xls`
 
-  const htmlContent = buildWorkbookHtml(sheets)
+  const htmlContent = await buildWorkbookHtml(sheets)
   const blob = new Blob(['\uFEFF', htmlContent], {
     type: 'application/vnd.ms-excel;charset=utf-8;',
   })
